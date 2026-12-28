@@ -48,7 +48,7 @@ class ReleaseHubUpdater {
   }
 
   static String _currentArch() {
-    if (Platform.isAndroid) return 'arm64';
+    if (Platform.isAndroid) return 'arm64-v8a';
     return 'amd64';
   }
 
