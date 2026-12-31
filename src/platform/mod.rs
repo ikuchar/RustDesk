@@ -5,6 +5,11 @@ pub use macos::*;
 #[cfg(windows)]
 pub use windows::*;
 
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn get_wallpaper_bytes() -> hbb_common::ResultType<Vec<u8>> {
+    hbb_common::bail!("wallpaper preview is not supported on this platform")
+}
+
 #[cfg(windows)]
 pub mod windows;
 

@@ -13,10 +13,18 @@
 #include <flutter/standard_method_codec.h>
 
 #include <windows.h>
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <shlobj.h>
 
+#pragma comment(lib, "dwmapi.lib")
+
+#include <fstream>
 #include <optional>
 #include <memory>
+#include <string>
 
+#include "resource.h"
 #include "win32_desktop.h"
 
 namespace {
@@ -58,6 +66,41 @@ constexpr UINT kForceRedrawMaxTries = 25;
 // ForceChildRefresh(), which may block the platform thread for up to 2x100ms
 // per call (each nudge re-enters the 100ms resize wait).
 constexpr UINT kForceRedrawCheapTries = 2;
+constexpr UINT kTrayCallbackMessage = WM_APP + 101;
+constexpr UINT kTrayIconId = 1;
+constexpr UINT_PTR kMenuTrayShow = 41001;
+constexpr UINT_PTR kMenuTrayLock = 41002;
+constexpr UINT_PTR kMenuTrayHelp = 41003;
+constexpr UINT_PTR kMenuTrayUpdate = 41004;
+constexpr UINT_PTR kMenuTrayQuit = 41005;
+
+std::wstring Utf8ToWide(const std::string& utf8) {
+  if (utf8.empty()) return L"";
+  int len = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(),
+                                static_cast<int>(utf8.size()), nullptr, 0);
+  if (len <= 0) return L"";
+  std::wstring out(len, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()),
+                      &out[0], len);
+  return out;
+}
+
+bool IsMainWindowProcess() {
+  const wchar_t* cmd = GetCommandLineW();
+  if (!cmd) return true;
+  std::wstring s(cmd);
+  const wchar_t* sub_flags[] = {
+      L"--connect", L"--file-transfer", L"--port-forward", L"--terminal",
+      L"--view-camera", L"--cm", L"--install", L"--tray", L"--server",
+      L"--service",
+  };
+  for (const auto* flag : sub_flags) {
+    if (s.find(flag) != std::wstring::npos) {
+      return false;
+    }
+  }
+  return true;
+}
 
 // A nonzero intermediate width can time out before Flutter resizes its surface.
 // Restoring the old width then leaves that intermediate resize pending. Zero
@@ -110,7 +153,230 @@ bool FlutterWindow::OnCreate() {
     &flutter::StandardMethodCodec::GetInstance());
 
   channel.SetMethodCallHandler(
-    [](const flutter::MethodCall<>& call, std::unique_ptr<flutter::MethodResult<>> result) {
+    [this](const flutter::MethodCall<>& call, std::unique_ptr<flutter::MethodResult<>> result) {
+      if (call.method_name() == "quitApp") {
+        allow_real_close_ = true;
+        DestroyTrayIcon();
+        result->Success(true);
+        DestroyWindow(GetHandle());
+        PostQuitMessage(0);
+        return;
+      }
+      if (call.method_name() == "getAutoStart") {
+        HKEY hKey = nullptr;
+        bool enabled = false;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                          L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                          0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+          DWORD type = 0;
+          DWORD size = 0;
+          if (RegQueryValueExW(hKey, L"RustDesk", nullptr, &type, nullptr,
+                               &size) == ERROR_SUCCESS &&
+              (type == REG_SZ || type == REG_EXPAND_SZ) && size > 2) {
+            enabled = true;
+          }
+          RegCloseKey(hKey);
+        }
+        result->Success(enabled);
+        return;
+      }
+      if (call.method_name() == "setAutoStart") {
+        bool enable = false;
+        bool start_minimized = false;
+        if (call.arguments() &&
+            std::holds_alternative<flutter::EncodableMap>(*call.arguments())) {
+          const auto& args_map =
+              std::get<flutter::EncodableMap>(*call.arguments());
+          auto en_it = args_map.find(flutter::EncodableValue("enable"));
+          if (en_it != args_map.end() &&
+              std::holds_alternative<bool>(en_it->second)) {
+            enable = std::get<bool>(en_it->second);
+          }
+          auto min_it = args_map.find(flutter::EncodableValue("minimized"));
+          if (min_it != args_map.end() &&
+              std::holds_alternative<bool>(min_it->second)) {
+            start_minimized = std::get<bool>(min_it->second);
+          }
+        }
+        HKEY hKey = nullptr;
+        LSTATUS status = RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0,
+            KEY_SET_VALUE, &hKey);
+        if (status != ERROR_SUCCESS) {
+          result->Error("REG_OPEN_FAILED", "Failed to open Run registry key");
+          return;
+        }
+        if (enable) {
+          wchar_t exe_path[MAX_PATH] = {0};
+          GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+          std::wstring cmd = L"\"" + std::wstring(exe_path) + L"\"";
+          if (start_minimized) {
+            cmd += L" --minimized";
+          }
+          status = RegSetValueExW(
+              hKey, L"RustDesk", 0, REG_SZ,
+              reinterpret_cast<const BYTE*>(cmd.c_str()),
+              static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t)));
+        } else {
+          status = RegDeleteValueW(hKey, L"RustDesk");
+          if (status == ERROR_FILE_NOT_FOUND) {
+            status = ERROR_SUCCESS;
+          }
+        }
+        RegCloseKey(hKey);
+        result->Success(status == ERROR_SUCCESS);
+        return;
+      }
+      if (call.method_name() == "setPreventSleep") {
+        bool enable = false;
+        if (call.arguments() &&
+            std::holds_alternative<bool>(*call.arguments())) {
+          enable = std::get<bool>(*call.arguments());
+        } else if (call.arguments() &&
+                   std::holds_alternative<flutter::EncodableMap>(
+                       *call.arguments())) {
+          const auto& args_map =
+              std::get<flutter::EncodableMap>(*call.arguments());
+          auto en_it = args_map.find(flutter::EncodableValue("enable"));
+          if (en_it != args_map.end() &&
+              std::holds_alternative<bool>(en_it->second)) {
+            enable = std::get<bool>(en_it->second);
+          }
+        }
+        EXECUTION_STATE state =
+            enable ? (ES_CONTINUOUS | ES_SYSTEM_REQUIRED) : ES_CONTINUOUS;
+        SetThreadExecutionState(state);
+        result->Success(true);
+        return;
+      }
+      if (call.method_name() == "getWallpaperPath") {
+        wchar_t path[MAX_PATH] = {0};
+        if (SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, path, 0) &&
+            path[0] != L'\0') {
+          int len = WideCharToMultiByte(CP_UTF8, 0, path, -1, nullptr, 0,
+                                        nullptr, nullptr);
+          if (len > 1) {
+            std::string utf8(len - 1, '\0');
+            WideCharToMultiByte(CP_UTF8, 0, path, -1, &utf8[0], len - 1,
+                                nullptr, nullptr);
+            result->Success(utf8);
+            return;
+          }
+        }
+        result->Success(std::string());
+        return;
+      }
+      if (call.method_name() == "setCmPopupMode") {
+        HWND hwnd = GetHandle();
+        if (hwnd) {
+          LONG_PTR style = GetWindowLongPtr(hwnd, GWL_STYLE);
+          style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
+                     WS_MAXIMIZEBOX | WS_SYSMENU | WS_BORDER);
+          style |= WS_POPUP;
+          SetWindowLongPtr(hwnd, GWL_STYLE, style);
+          LONG_PTR ex_style = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
+          ex_style &= ~WS_EX_APPWINDOW;
+          ex_style |= WS_EX_TOOLWINDOW;
+          SetWindowLongPtr(hwnd, GWL_EXSTYLE, ex_style);
+          // Clear any GDI region and enable per-pixel DWM alpha so Flutter draws
+          // smooth GPU anti-aliased rounded corners & soft shadow.
+          SetWindowRgn(hwnd, nullptr, FALSE);
+          MARGINS margins = {-1, -1, -1, -1};
+          DwmExtendFrameIntoClientArea(hwnd, &margins);
+          SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                           SWP_FRAMECHANGED);
+        }
+        result->Success(true);
+        return;
+      }
+      if (call.method_name() == "setCmWindowBounds") {
+        HWND hwnd = GetHandle();
+        if (hwnd && call.arguments() &&
+            std::holds_alternative<flutter::EncodableMap>(
+                *call.arguments())) {
+          const auto& args_map =
+              std::get<flutter::EncodableMap>(*call.arguments());
+          auto w_it = args_map.find(flutter::EncodableValue("width"));
+          auto h_it = args_map.find(flutter::EncodableValue("height"));
+          if (w_it != args_map.end() && h_it != args_map.end() &&
+              std::holds_alternative<double>(w_it->second) &&
+              std::holds_alternative<double>(h_it->second)) {
+            double scale = 1.0;
+            HMODULE user32 = GetModuleHandleW(L"user32.dll");
+            if (user32) {
+              using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+              auto get_dpi = reinterpret_cast<GetDpiForWindowFn>(
+                  GetProcAddress(user32, "GetDpiForWindow"));
+              if (get_dpi) {
+                UINT dpi = get_dpi(hwnd);
+                if (dpi > 0) scale = dpi / 96.0;
+              }
+            }
+            int width = static_cast<int>(
+                std::get<double>(w_it->second) * scale + 0.5);
+            int height = static_cast<int>(
+                std::get<double>(h_it->second) * scale + 0.5);
+            HMONITOR monitor =
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO info;
+            info.cbSize = sizeof(MONITORINFO);
+            if (monitor && GetMonitorInfo(monitor, &info)) {
+              int x = info.rcWork.right - width;
+              int y = info.rcWork.bottom - height;
+              if (x < info.rcWork.left) x = info.rcWork.left;
+              if (y < info.rcWork.top) y = info.rcWork.top;
+              SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height,
+                           SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+          }
+        }
+        result->Success(true);
+        return;
+      }
+      if (call.method_name() == "launchInstaller") {
+        std::string path_utf8;
+        std::string args_utf8 = "/S";
+        if (call.arguments() &&
+            std::holds_alternative<flutter::EncodableMap>(*call.arguments())) {
+          const auto& args_map =
+              std::get<flutter::EncodableMap>(*call.arguments());
+          auto path_it = args_map.find(flutter::EncodableValue("path"));
+          if (path_it != args_map.end() &&
+              std::holds_alternative<std::string>(path_it->second)) {
+            path_utf8 = std::get<std::string>(path_it->second);
+          }
+          auto args_it = args_map.find(flutter::EncodableValue("args"));
+          if (args_it != args_map.end() &&
+              std::holds_alternative<std::string>(args_it->second)) {
+            args_utf8 = std::get<std::string>(args_it->second);
+          }
+        }
+        if (path_utf8.empty()) {
+          result->Error("INVALID_ARGS", "Installer path is empty");
+          return;
+        }
+        std::wstring wpath = Utf8ToWide(path_utf8);
+        std::wstring wargs = Utf8ToWide(args_utf8);
+        std::wstring wdir;
+        size_t slash = wpath.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) {
+          wdir = wpath.substr(0, slash);
+        }
+        HINSTANCE exec_res = ShellExecuteW(
+            GetHandle(), L"open", wpath.c_str(), wargs.c_str(),
+            wdir.empty() ? nullptr : wdir.c_str(), SW_SHOWNORMAL);
+        intptr_t code = reinterpret_cast<intptr_t>(exec_res);
+        if (code <= 32) {
+          result->Error("LAUNCH_FAILED",
+                        "ShellExecuteW failed with code " +
+                            std::to_string(code));
+          return;
+        }
+        result->Success(true);
+        return;
+      }
       if (call.method_name() == "bumpMouse") {
         auto arguments = call.arguments();
 
@@ -161,10 +427,121 @@ bool FlutterWindow::OnCreate() {
       [this]() { first_frame_rendered_ = true; });
   SetTimer(GetHandle(), kForceRedrawTimerId, kForceRedrawIntervalMs, nullptr);
 
+  if (IsMainWindowProcess()) {
+    // On Windows 11+, hide the 1px DWM border line while keeping the native drop shadow.
+    constexpr DWORD kDwmwaBorderColor = 34;
+    constexpr COLORREF kDwmwaColorNone = 0xFFFFFFFE;
+    DwmSetWindowAttribute(GetHandle(), kDwmwaBorderColor, &kDwmwaColorNone,
+                          sizeof(kDwmwaColorNone));
+
+    taskbar_created_msg_ = RegisterWindowMessageW(L"TaskbarCreated");
+    InitTrayIcon();
+  }
+
   return true;
 }
 
+void FlutterWindow::InitTrayIcon() {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return;
+  NOTIFYICONDATAW nid = {};
+  nid.cbSize = sizeof(nid);
+  nid.hWnd = hwnd;
+  nid.uID = kTrayIconId;
+  nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  nid.uCallbackMessage = kTrayCallbackMessage;
+  nid.hIcon = LoadIconW(GetModuleHandleW(nullptr),
+                        MAKEINTRESOURCEW(IDI_APP_ICON));
+  wcsncpy_s(nid.szTip, L"RustDesk", _TRUNCATE);
+  if (Shell_NotifyIconW(NIM_ADD, &nid)) {
+    tray_created_ = true;
+  }
+}
+
+void FlutterWindow::DestroyTrayIcon() {
+  if (!tray_created_) return;
+  NOTIFYICONDATAW nid = {};
+  nid.cbSize = sizeof(nid);
+  nid.hWnd = GetHandle();
+  nid.uID = kTrayIconId;
+  Shell_NotifyIconW(NIM_DELETE, &nid);
+  tray_created_ = false;
+}
+
+void FlutterWindow::RestoreMainWindow(HWND hwnd) {
+  if (IsIconic(hwnd)) {
+    ShowWindow(hwnd, SW_RESTORE);
+  } else {
+    ShowWindow(hwnd, SW_SHOW);
+  }
+  SetForegroundWindow(hwnd);
+}
+
+void FlutterWindow::WriteTrayActionFlag(const char* action) {
+  PWSTR local_app_data = nullptr;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr,
+                                     &local_app_data)) &&
+      local_app_data != nullptr) {
+    std::wstring dir = std::wstring(local_app_data) + L"\\RustDesk";
+    CoTaskMemFree(local_app_data);
+    CreateDirectoryW(dir.c_str(), nullptr);
+    std::wstring path = dir + L"\\tray_action.flag";
+    std::ofstream ofs(path, std::ios::out | std::ios::trunc);
+    if (ofs.is_open()) {
+      ofs << action;
+      ofs.close();
+    }
+  }
+}
+
+void FlutterWindow::ShowTrayMenu(HWND hwnd) {
+  HMENU menu = CreatePopupMenu();
+  if (!menu) return;
+  AppendMenuW(menu, MF_STRING, kMenuTrayShow, L"\u663e\u793a\u4e3b\u754c\u9762");
+  AppendMenuW(menu, MF_STRING, kMenuTrayLock, L"\u5b89\u5168\u9501\u5b9a");
+  AppendMenuW(menu, MF_STRING, kMenuTrayHelp, L"\u5e2e\u52a9\u4e0e\u53cd\u9988");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kMenuTrayUpdate, L"\u68c0\u67e5\u66f4\u65b0");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kMenuTrayQuit, L"\u9000\u51fa");
+
+  POINT pt;
+  GetCursorPos(&pt);
+  SetForegroundWindow(hwnd);
+  UINT cmd = TrackPopupMenuEx(
+      menu, TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_LEFTBUTTON,
+      pt.x, pt.y, hwnd, nullptr);
+  PostMessageW(hwnd, WM_NULL, 0, 0);
+  DestroyMenu(menu);
+
+  switch (cmd) {
+    case kMenuTrayShow:
+      RestoreMainWindow(hwnd);
+      break;
+    case kMenuTrayLock:
+      WriteTrayActionFlag("toggle_lock");
+      break;
+    case kMenuTrayHelp:
+      RestoreMainWindow(hwnd);
+      WriteTrayActionFlag("help");
+      break;
+    case kMenuTrayUpdate:
+      RestoreMainWindow(hwnd);
+      WriteTrayActionFlag("check_update");
+      break;
+    case kMenuTrayQuit:
+      allow_real_close_ = true;
+      DestroyTrayIcon();
+      DestroyWindow(hwnd);
+      PostQuitMessage(0);
+      break;
+    default:
+      break;
+  }
+}
+
 void FlutterWindow::OnDestroy() {
+  DestroyTrayIcon();
   KillTimer(GetHandle(), kForceRedrawTimerId);
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -187,7 +564,29 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     }
   }
 
+  if (taskbar_created_msg_ != 0 && message == taskbar_created_msg_) {
+    tray_created_ = false;
+    InitTrayIcon();
+    return 0;
+  }
+
   switch (message) {
+    case WM_CLOSE:
+      if (tray_created_ && !allow_real_close_) {
+        ShowWindow(hwnd, SW_HIDE);
+        return 0;
+      }
+      break;
+    case kTrayCallbackMessage:
+      if (lparam == WM_LBUTTONUP || lparam == WM_RBUTTONUP ||
+          lparam == WM_CONTEXTMENU) {
+        ShowTrayMenu(hwnd);
+        return 0;
+      } else if (lparam == WM_LBUTTONDBLCLK) {
+        RestoreMainWindow(hwnd);
+        return 0;
+      }
+      break;
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;

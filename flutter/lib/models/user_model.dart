@@ -54,7 +54,7 @@ class UserModel {
     if (bind.isDisableAccount()) return;
     networkError.value = '';
     networkErrorFromServer.value = false;
-    final token = bind.mainGetLocalOption(key: 'access_token');
+    final token = getApiAccessToken();
     if (token == '') {
       await updateOtherModels();
       return;
@@ -132,12 +132,20 @@ class UserModel {
       userName.value = (userInfo['name'] ?? '').toString();
       displayName.value = (userInfo['display_name'] ?? '').toString();
       avatar.value = (userInfo['avatar'] ?? '').toString();
+      if (!isWeb && userName.value.trim().isNotEmpty) {
+        bind.mainSetOption(
+            key: 'uu-account-user', value: userName.value.trim());
+      }
     }
   }
 
   Future<void> reset({bool resetOther = false}) async {
-    await bind.mainSetLocalOption(key: 'access_token', value: '');
+    await setApiAccessToken('');
     await bind.mainSetLocalOption(key: 'user_info', value: '');
+    await bind.mainSetLocalOption(key: 'uu-account-peer-ids', value: '');
+    if (!isWeb) {
+      await bind.mainSetOption(key: 'uu-account-user', value: '');
+    }
     if (resetOther) {
       await gFFI.abModel.reset();
       await gFFI.groupModel.reset();
@@ -153,6 +161,9 @@ class UserModel {
     avatar.value = user.avatar;
     isAdmin.value = user.isAdmin;
     bind.mainSetLocalOption(key: 'user_info', value: jsonEncode(user));
+    if (!isWeb) {
+      bind.mainSetOption(key: 'uu-account-user', value: user.name.trim());
+    }
     if (isWeb) {
       // ugly here, tmp solution
       bind.mainSetLocalOption(key: 'verifier', value: user.verifier ?? '');
@@ -232,6 +243,71 @@ class UserModel {
     }
 
     return loginResponse;
+  }
+
+  /// Queries `/api/admin/login-options` on self-hosted `rustdesk-api` to check
+  /// whether self-registration is enabled.
+  static Future<bool> queryRegisterEnabled() async {
+    try {
+      final url = (await bind.mainGetApiServer()).trim();
+      if (url.isEmpty) return false;
+      final resp = await http
+          .get(Uri.parse('$url/api/admin/login-options'))
+          .timeout(const Duration(seconds: 5));
+      if (resp.statusCode != 200) return false;
+      final body = jsonDecode(decode_http_response(resp));
+      if (body is Map<String, dynamic>) {
+        final data = body['data'];
+        if (data is Map<String, dynamic>) {
+          return data['register'] == true;
+        }
+      }
+    } catch (e) {
+      debugPrint('queryRegisterEnabled failed: $e');
+    }
+    return false;
+  }
+
+  /// Registers a new account on self-hosted `rustdesk-api` (`/api/admin/user/register`).
+  /// Throws [RequestException] on server rejection.
+  Future<void> register({
+    required String username,
+    required String password,
+    required String confirmPassword,
+    String email = '',
+  }) async {
+    final url = (await bind.mainGetApiServer()).trim();
+    if (url.isEmpty) {
+      throw RequestException(0, 'API server is not configured');
+    }
+    final resp = await http.post(
+      Uri.parse('$url/api/admin/user/register'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'username': username,
+        'password': password,
+        'confirm_password': confirmPassword,
+        if (email.isNotEmpty) 'email': email,
+      }),
+    );
+    Map<String, dynamic> body = {};
+    try {
+      final decoded = jsonDecode(decode_http_response(resp));
+      if (decoded is Map<String, dynamic>) {
+        body = decoded;
+      }
+    } catch (_) {}
+    if (resp.statusCode != 200) {
+      final msg = (body['message'] ?? body['error'] ?? 'HTTP ${resp.statusCode}')
+          .toString();
+      throw RequestException(resp.statusCode, msg);
+    }
+    final code = body['code'];
+    if (code != null && code != 0) {
+      final msg = (body['message'] ?? body['error'] ?? 'Register failed')
+          .toString();
+      throw RequestException(code is int ? code : 1, msg);
+    }
   }
 
   /// Throws on network failures, non-success responses, and invalid response

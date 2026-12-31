@@ -940,14 +940,27 @@ pub fn username() -> String {
     return DEVICE_NAME.lock().unwrap().clone();
 }
 
-// Exactly the implementation of "whoami::hostname()".
+// Exactly the implementation of "whoami::hostname()", keeping the original casing.
 // This wrapper is to suppress warnings.
 #[inline(always)]
 #[cfg(not(target_os = "ios"))]
 pub fn whoami_hostname() -> String {
-    let mut hostname = whoami::fallible::hostname().unwrap_or_else(|_| "localhost".to_string());
-    hostname.make_ascii_lowercase();
-    hostname
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(name) = whoami::fallible::devicename() {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+        if let Ok(name) = std::env::var("COMPUTERNAME") {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+    }
+    whoami::fallible::hostname().unwrap_or_else(|_| "localhost".to_string())
 }
 
 #[inline]

@@ -114,6 +114,9 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _notifyMainRemoteSessions();
+    });
 
     if (!_isScreenRectSet) {
       Future.delayed(Duration.zero, () {
@@ -418,8 +421,24 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
     }
   }
 
-  _update_remote_count() =>
-      RemoteCountState.find().value = tabController.length;
+  void _notifyMainRemoteSessions() {
+    try {
+      final ids = tabController.state.value.tabs
+          .map((e) => e.key)
+          .where((e) => e.isNotEmpty)
+          .toList();
+      rustDeskWinManager.call(
+        WindowType.Main,
+        kWindowEventRemoteSessionsChanged,
+        jsonEncode({'window_id': windowId(), 'peer_ids': ids}),
+      );
+    } catch (_) {}
+  }
+
+  _update_remote_count() {
+    RemoteCountState.find().value = tabController.length;
+    _notifyMainRemoteSessions();
+  }
 
   Future<dynamic> _remoteMethodHandler(call, fromWindowId) async {
     debugPrint(
@@ -491,6 +510,16 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
         windowOnTop(windowId());
       }
       return jumpOk;
+    } else if (call.method == kWindowEventCloseSession) {
+      final target = call.arguments.toString().replaceAll(' ', '');
+      final match = tabController.state.value.tabs.firstWhereOrNull(
+        (t) => t.key.replaceAll(' ', '') == target,
+      );
+      if (match != null) {
+        tabController.closeBy(match.key);
+        return true;
+      }
+      return false;
     } else if (call.method == kWindowEventActiveDisplaySession) {
       final args = jsonDecode(call.arguments);
       final id = args['id'];

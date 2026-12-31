@@ -1,19 +1,24 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
+import 'dart:math';
 
-import 'package:auto_size_text/auto_size_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/animated_rotation_widget.dart';
 import 'package:flutter_hbb/common/widgets/custom_password.dart';
 import 'package:flutter_hbb/common/widgets/releasehub_updater.dart';
+import 'package:flutter_hbb/common/widgets/uu_popup_menu.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
+import 'package:flutter_hbb/desktop/widgets/uu_desktop_home_widgets.dart';
+import 'package:flutter_hbb/desktop/widgets/uu_svg_icon.dart';
 import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
+import 'package:flutter_hbb/mobile/widgets/dialog.dart'
+    show ensureDefaultBuiltinServerMigrationOnce;
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -53,6 +58,100 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
   final RxBool _editHover = false.obs;
   final RxBool _block = false.obs;
+  final RxBool _remoteAssistSwitching = false.obs;
+  final RxBool _obscureAssistPassword = false.obs;
+
+  static const String _kDailyModeOpt = 'uu-daily-password-mode';
+  static const String _kDailyDateOpt = 'uu-daily-password-date';
+  static const String _kDailyValueOpt = 'uu-daily-password-value';
+  static const String _kPermanentValueOpt = 'uu-permanent-password-value';
+  static const String _kDailyChars =
+      'abcdefghjkmnpqrstuvwxyz23456789';
+
+  String _todayKey() {
+    final now = DateTime.now();
+    return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+  }
+
+  String _generateDailyPassword() {
+    final rng = Random.secure();
+    return List.generate(
+      6,
+      (_) => _kDailyChars[rng.nextInt(_kDailyChars.length)],
+    ).join();
+  }
+
+  bool _isDailyPasswordMode(ServerModel model) {
+    return model.verificationMethod == kUsePermanentPassword &&
+        bind.getLocalFlutterOption(k: _kDailyModeOpt) == 'Y';
+  }
+
+  String _currentAssistPassMode(ServerModel model) {
+    if (_isDailyPasswordMode(model)) return 'daily';
+    if (model.verificationMethod == kUsePermanentPassword) return 'permanent';
+    return 'one_time';
+  }
+
+  Future<String> _ensureTodayPassword({bool forceRefresh = false}) async {
+    final today = _todayKey();
+    final savedDate = bind.getLocalFlutterOption(k: _kDailyDateOpt);
+    final savedVal = bind.getLocalFlutterOption(k: _kDailyValueOpt);
+    if (!forceRefresh && savedDate == today && savedVal.isNotEmpty) {
+      return savedVal;
+    }
+    final nextPwd = _generateDailyPassword();
+    await bind.setLocalFlutterOption(k: _kDailyModeOpt, v: 'Y');
+    await bind.setLocalFlutterOption(k: _kDailyDateOpt, v: today);
+    await bind.setLocalFlutterOption(k: _kDailyValueOpt, v: nextPwd);
+    await bind.mainSetPermanentPasswordWithResult(password: nextPwd);
+    await gFFI.serverModel.setVerificationMethod(kUsePermanentPassword);
+    if (mounted) setState(() {});
+    return nextPwd;
+  }
+
+  Future<void> _switchAssistPassMode(
+      BuildContext context, ServerModel model, String mode) async {
+    if (mode == 'one_time') {
+      await bind.setLocalFlutterOption(k: _kDailyModeOpt, v: '');
+      await model.setVerificationMethod(kUseTemporaryPassword);
+      await model.updatePasswordModel();
+      if (mounted) setState(() {});
+    } else if (mode == 'daily') {
+      await _ensureTodayPassword(forceRefresh: false);
+      await model.updatePasswordModel();
+      if (mounted) setState(() {});
+    } else if (mode == 'permanent') {
+      final wasDaily = bind.getLocalFlutterOption(k: _kDailyModeOpt) == 'Y';
+      final hasPerm =
+          (await bind.mainGetCommon(key: 'permanent-password-set')) == 'true';
+      final savedPerm = bind.getLocalFlutterOption(k: _kPermanentValueOpt);
+      if (wasDaily && savedPerm.isNotEmpty) {
+        await bind.mainSetPermanentPasswordWithResult(password: savedPerm);
+      } else if (wasDaily || !hasPerm) {
+        final saved = await setPasswordDialog();
+        if (!saved) {
+          final isZh =
+              (Localizations.maybeLocaleOf(context)?.languageCode ?? '')
+                      .toLowerCase()
+                      .startsWith('zh') ||
+                  bind
+                      .mainGetLocalOption(key: 'lang')
+                      .toLowerCase()
+                      .startsWith('zh') ||
+                  bind.mainGetLocalOption(key: 'lang').isEmpty;
+          showVantToast(
+            isZh ? '未设置长期密码，无法切换' : 'Set a permanent password first',
+            icon: Icons.info_outline_rounded,
+          );
+          return;
+        }
+      }
+      await bind.setLocalFlutterOption(k: _kDailyModeOpt, v: '');
+      await model.setVerificationMethod(kUsePermanentPassword);
+      await model.updatePasswordModel();
+      if (mounted) setState(() {});
+    }
+  }
 
   final GlobalKey _childKey = GlobalKey();
 
@@ -82,97 +181,626 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   Widget buildLocalDeskCard(BuildContext context) {
     final isOutgoingOnly = bind.isOutgoingOnly();
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? const Color(0xFF181C25) : Colors.white;
-    final borderColor =
-        isDark ? const Color(0xFF262C3A) : const Color(0xFFE2E8F0);
+    final isZh = (Localizations.maybeLocaleOf(context)?.languageCode ?? '')
+            .toLowerCase()
+            .startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').toLowerCase().startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').isEmpty;
     final subTextColor =
         Theme.of(context).textTheme.bodySmall?.color?.withOpacity(0.65);
 
     return ChangeNotifierProvider.value(
       value: gFFI.serverModel,
-      child: Container(
-        decoration: BoxDecoration(
-          color: surfaceColor,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: borderColor, width: 1),
-          boxShadow: isDark
-              ? null
-              : [
-                  BoxShadow(
-                    color: const Color(0xFF0F172A).withOpacity(0.04),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
+      child: Consumer<ServerModel>(
+        builder: (context, model, _) {
+          final mode = _currentAssistPassMode(model);
+          if (mode == 'daily') {
+            final savedDate = bind.getLocalFlutterOption(k: _kDailyDateOpt);
+            final savedVal = bind.getLocalFlutterOption(k: _kDailyValueOpt);
+            if (savedDate != _todayKey() || savedVal.isEmpty) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) _ensureTodayPassword(forceRefresh: true);
+              });
+            }
+          }
+
+          final modeLabel = mode == 'daily'
+              ? (isZh ? '今日密码' : 'Daily Password')
+              : (mode == 'permanent'
+                  ? (isZh ? '长期密码' : 'Permanent Password')
+                  : (isZh ? '单次密码' : 'One-time Password'));
+          final dailyPwd = bind.getLocalFlutterOption(k: _kDailyValueOpt);
+          final permPwd = bind.getLocalFlutterOption(k: _kPermanentValueOpt);
+          final displayPwd = mode == 'daily'
+              ? (dailyPwd.isNotEmpty ? dailyPwd : '...')
+              : (mode == 'permanent' ? permPwd : model.serverPasswd.text);
+
+          void copyAndShare() {
+            final idText = model.serverId.text.trim();
+            final shareText = (mode == 'permanent' && displayPwd.isEmpty)
+                ? (isZh ? '识别码：$idText' : 'ID: $idText')
+                : (isZh
+                    ? '识别码：$idText\n$modeLabel：$displayPwd'
+                    : 'ID: $idText\n$modeLabel: $displayPwd');
+            Clipboard.setData(ClipboardData(text: shareText));
+            showVantToast(
+              isZh ? '已复制设备信息' : translate('Copied'),
+              icon: Icons.check_circle_outline_rounded,
+            );
+          }
+
+          final iconColor =
+              isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+          final hoverBg = isDark
+              ? Colors.white.withOpacity(0.08)
+              : Colors.black.withOpacity(0.05);
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Obx(() {
+                final activeCount = stateGlobal.videoConnCount.value;
+                if (activeCount <= 0) return const SizedBox.shrink();
+                String peerDesc = '';
+                try {
+                  final raw = _readCmActiveInfoFile();
+                  if (raw.isNotEmpty) {
+                    final info = jsonDecode(raw) as Map<String, dynamic>;
+                    final name = (info['name'] ?? '').toString().trim();
+                    final pid = (info['peer_id'] ?? '').toString().trim();
+                    var deviceName = (info['hostname'] ?? '').toString().trim();
+                    if (deviceName.isEmpty && pid.isNotEmpty) {
+                      for (final list in [
+                        gFFI.abModel.peersModel.peers,
+                        gFFI.groupModel.peersModel.peers,
+                        gFFI.recentPeersModel.peers,
+                        gFFI.favoritePeersModel.peers,
+                        gFFI.lanPeersModel.peers,
+                      ]) {
+                        final matched =
+                            list.firstWhereOrNull((e) => e.id == pid);
+                        if (matched != null &&
+                            matched.hostname.trim().isNotEmpty) {
+                          deviceName = matched.hostname.trim();
+                          break;
+                        }
+                      }
+                    }
+                    final hostLabel = deviceName.isNotEmpty ? deviceName : pid;
+                    if (name.isNotEmpty &&
+                        hostLabel.isNotEmpty &&
+                        name != hostLabel) {
+                      peerDesc = '$name ($hostLabel)';
+                    } else if (name.isNotEmpty) {
+                      peerDesc = name;
+                    } else if (hostLabel.isNotEmpty) {
+                      peerDesc = hostLabel;
+                    }
+                  }
+                } catch (_) {}
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 16),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF102A22)
+                        : const Color(0xFFECFDF5),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: const Color(0xFF10B981).withOpacity(0.35),
+                    ),
                   ),
-                ],
-        ),
-        padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (!isOutgoingOnly) buildPresetPasswordWarning(),
-            Row(
-              children: [
-                SizedBox(
-                  height: 26,
-                  child: FittedBox(
-                    fit: BoxFit.contain,
-                    alignment: Alignment.centerLeft,
-                    child: loadLogo(),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFF10B981),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          peerDesc.isNotEmpty
+                              ? (isZh
+                                  ? '当前设备正在被 $peerDesc 远程控制'
+                                  : 'Controlled by $peerDesc')
+                              : (isZh
+                                  ? '当前设备正在被远程控制'
+                                  : 'This device is currently being controlled'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: isDark
+                                ? const Color(0xFF6EE7B7)
+                                : const Color(0xFF047857),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      UuHoverBox(
+                        height: 28,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        borderRadius: 7,
+                        color: const Color(0xFFEF4444).withOpacity(0.12),
+                        hoverColor: const Color(0xFFEF4444).withOpacity(0.22),
+                        borderColor: const Color(0xFFEF4444).withOpacity(0.32),
+                        alignment: Alignment.center,
+                        onTap: () async {
+                          _triggerCmDisconnectFile();
+                          showVantToast(
+                            isZh ? '已断开远程连接' : 'Disconnected',
+                            icon: Icons.link_off_rounded,
+                          );
+                        },
+                        child: Text(
+                          isZh ? '断开连接' : translate('Disconnect'),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFFEF4444),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
+                );
+              }),
+              if (!isOutgoingOnly) buildPresetPasswordWarning(),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Text(
                     isOutgoingOnly
                         ? translate("Outgoing only")
-                        : translate("Your Desktop"),
+                        : (isZh ? '远程协助本机' : 'This Device'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
                       color: Theme.of(context).textTheme.titleLarge?.color,
                     ),
                   ),
+                  if (!isOutgoingOnly) ...[
+                    const SizedBox(width: 12),
+                    _buildAllowRemoteAssistSwitch(context),
+                  ],
+                  const Spacer(),
+                  if (!isOutgoingOnly)
+                    Tooltip(
+                      message: isZh ? '复制并分享' : 'Copy & Share',
+                      child: UuHoverBox(
+                        width: 32,
+                        height: 32,
+                        borderRadius: 8,
+                        hoverColor: hoverBg,
+                        alignment: Alignment.center,
+                        onTap: copyAndShare,
+                        child: UuSvgIcon(
+                          'share-2',
+                          size: 17,
+                          color: iconColor,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              if (bind.isCustomClient())
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: loadPowered(context),
                 ),
-                if (!bind.isDisableSettings()) buildPopupMenu(context),
+              if (isOutgoingOnly)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                    translate("outgoing_only_desk_tip"),
+                    style: TextStyle(
+                        fontSize: 12, color: subTextColor, height: 1.4),
+                  ),
+                ),
+              if (!isOutgoingOnly) ...[
+                const SizedBox(height: 20),
+                _buildLocalDeviceInfoRow(context, model, mode, isZh),
               ],
-            ),
-            if (bind.isCustomClient())
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: loadPowered(context),
-              ),
-            if (isOutgoingOnly)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  translate("outgoing_only_desk_tip"),
-                  style: TextStyle(fontSize: 12, color: subTextColor, height: 1.4),
-                ),
-              ),
-            if (!isOutgoingOnly) ...[
-              const SizedBox(height: 14),
-              buildIDBoard(context),
-              const SizedBox(height: 10),
-              buildPasswordBoard(context),
+              const ReleaseHubUpdateBanner(),
+              Obx(() => buildHelpCards(stateGlobal.updateUrl.value)),
             ],
-            const ReleaseHubUpdateBanner(),
-            FutureBuilder<Widget>(
-              future: Future.value(
-                  Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
-              builder: (_, data) {
-                if (data.hasData) {
-                  return data.data!;
-                }
-                return const Offstage();
-              },
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
+  }
+
+  Widget _buildLocalDeviceInfoRow(
+      BuildContext context, ServerModel model, String mode, bool isZh) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final labelColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final textPrimary =
+        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF1E293B);
+    final hoverBg = isDark
+        ? Colors.white.withOpacity(0.06)
+        : Colors.black.withOpacity(0.05);
+
+    final modeLabel = mode == 'daily'
+        ? (isZh ? '今日密码' : 'Daily Password')
+        : (mode == 'permanent'
+            ? (isZh ? '长期密码' : 'Permanent Password')
+            : (isZh ? '单次密码' : 'One-time Password'));
+
+    final dailyPwd = bind.getLocalFlutterOption(k: _kDailyValueOpt);
+    final permPwd = bind.getLocalFlutterOption(k: _kPermanentValueOpt);
+    final displayPwd = mode == 'daily'
+        ? (dailyPwd.isNotEmpty ? dailyPwd : '...')
+        : (mode == 'permanent' ? permPwd : model.serverPasswd.text);
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          flex: 5,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                isZh ? '本机识别码' : translate('ID'),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w400,
+                  color: labelColor,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Flexible(
+                    child: GestureDetector(
+                      onDoubleTap: () {
+                        Clipboard.setData(
+                            ClipboardData(text: model.serverId.text));
+                        showVantToast(
+                          isZh ? '已复制识别码' : translate('Copied'),
+                          icon: Icons.check_circle_outline_rounded,
+                        );
+                      },
+                      child: Text(
+                        model.serverId.text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.0,
+                          color: textPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Tooltip(
+                    message: translate('Copy'),
+                    child: UuHoverBox(
+                      borderRadius: 6,
+                      hoverColor: hoverBg,
+                      padding: const EdgeInsets.all(6),
+                      onTap: () {
+                        Clipboard.setData(
+                            ClipboardData(text: model.serverId.text));
+                        showVantToast(
+                          isZh ? '已复制识别码' : translate('Copied'),
+                          icon: Icons.check_circle_outline_rounded,
+                        );
+                      },
+                      child: UuSvgIcon(
+                        'copy',
+                        size: 17,
+                        color: labelColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 24),
+        Expanded(
+          flex: 5,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Builder(
+                builder: (btnCtx) => UuHoverBox(
+                  borderRadius: 6,
+                  hoverColor: hoverBg,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  onTap: () async {
+                    final box = btnCtx.findRenderObject() as RenderBox?;
+                    if (box == null) return;
+                    final picked = await showUuPopupMenu<String>(
+                      context: btnCtx,
+                      anchorBox: box,
+                      minWidth: 140,
+                      entries: [
+                        UuMenuEntry.item(
+                          value: 'one_time',
+                          label: isZh ? '单次密码' : 'One-time Password',
+                          svgIcon: 'key-round',
+                          selected: mode == 'one_time',
+                        ),
+                        UuMenuEntry.item(
+                          value: 'daily',
+                          label: isZh ? '今日密码' : 'Daily Password',
+                          svgIcon: 'calendar-clock',
+                          selected: mode == 'daily',
+                        ),
+                        UuMenuEntry.item(
+                          value: 'permanent',
+                          label: isZh ? '长期密码' : 'Permanent Password',
+                          svgIcon: 'shield',
+                          selected: mode == 'permanent',
+                        ),
+                      ],
+                    );
+                    if (picked != null && picked != mode) {
+                      await _switchAssistPassMode(context, model, picked);
+                    }
+                  },
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        modeLabel,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w400,
+                          color: labelColor,
+                        ),
+                      ),
+                      const SizedBox(width: 3),
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 16,
+                        color: labelColor,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 36,
+                child: Obx(() {
+                  final permNeedsReset =
+                      mode == 'permanent' && permPwd.isEmpty;
+                  final masked =
+                      _obscureAssistPassword.value || permNeedsReset;
+                  return Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          masked ? '• • • • • •' : displayPwd,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: masked ? 18 : 22,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: masked ? 2.5 : 1.0,
+                            color: textPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Tooltip(
+                        message: masked
+                            ? (isZh ? '显示密码' : 'Show')
+                            : (isZh ? '隐藏密码' : 'Hide'),
+                        child: UuHoverBox(
+                          borderRadius: 6,
+                          hoverColor: hoverBg,
+                          padding: const EdgeInsets.all(5),
+                          onTap: () async {
+                            if (permNeedsReset) {
+                              showVantToast(
+                                isZh
+                                    ? '请重新设置一次长期密码以支持查看与复制'
+                                    : 'Set permanent password again to view/copy',
+                                icon: Icons.info_outline_rounded,
+                              );
+                              final saved = await setPasswordDialog();
+                              if (saved && mounted) {
+                                _obscureAssistPassword.value = false;
+                                setState(() {});
+                              }
+                              return;
+                            }
+                            _obscureAssistPassword.value = !masked;
+                          },
+                          child: UuSvgIcon(
+                            masked ? 'eye-off' : 'eye',
+                            size: 16,
+                            color: labelColor,
+                          ),
+                        ),
+                      ),
+                      Tooltip(
+                        message: translate('Copy'),
+                        child: UuHoverBox(
+                          borderRadius: 6,
+                          hoverColor: hoverBg,
+                          padding: const EdgeInsets.all(5),
+                          onTap: () async {
+                            if (permNeedsReset) {
+                              showVantToast(
+                                isZh
+                                    ? '请重新设置一次长期密码以支持查看与复制'
+                                    : 'Set permanent password again to view/copy',
+                                icon: Icons.info_outline_rounded,
+                              );
+                              final saved = await setPasswordDialog();
+                              if (saved && mounted) {
+                                final updated = bind.getLocalFlutterOption(
+                                    k: _kPermanentValueOpt);
+                                if (updated.isNotEmpty) {
+                                  Clipboard.setData(
+                                      ClipboardData(text: updated));
+                                  showVantToast(
+                                    isZh ? '已复制密码' : translate('Copied'),
+                                    icon: Icons.check_circle_outline_rounded,
+                                  );
+                                }
+                                setState(() {});
+                              }
+                              return;
+                            }
+                            Clipboard.setData(
+                                ClipboardData(text: displayPwd));
+                            showVantToast(
+                              isZh ? '已复制密码' : translate('Copied'),
+                              icon: Icons.check_circle_outline_rounded,
+                            );
+                          },
+                          child: UuSvgIcon(
+                            'copy',
+                            size: 16,
+                            color: labelColor,
+                          ),
+                        ),
+                      ),
+                      if (mode == 'permanent')
+                        Tooltip(
+                          message: translate('Change Password'),
+                          child: UuHoverBox(
+                            borderRadius: 6,
+                            hoverColor: hoverBg,
+                            padding: const EdgeInsets.all(5),
+                            onTap: () async {
+                              await setPasswordDialog();
+                              if (mounted) setState(() {});
+                            },
+                            child: UuSvgIcon(
+                              'pencil',
+                              size: 15.5,
+                              color: labelColor,
+                            ),
+                          ),
+                        )
+                      else
+                        Tooltip(
+                          message: translate('Refresh Password'),
+                          child: UuHoverBox(
+                            borderRadius: 6,
+                            hoverColor: hoverBg,
+                            padding: const EdgeInsets.all(5),
+                            onTap: () {
+                              if (mode == 'daily') {
+                                _ensureTodayPassword(forceRefresh: true);
+                              } else {
+                                bind.mainUpdateTemporaryPassword();
+                              }
+                            },
+                            child: UuSvgIcon(
+                              'refresh-cw',
+                              size: 15.5,
+                              color: labelColor,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                }),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAllowRemoteAssistSwitch(BuildContext context) {
+    RemoteAssistController.ensureInit();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isZh = (Localizations.maybeLocaleOf(context)?.languageCode ?? '')
+            .toLowerCase()
+            .startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').toLowerCase().startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').isEmpty;
+
+    return Obx(() {
+      final allowed = RemoteAssistController.allowed.value;
+      final busy = _remoteAssistSwitching.value;
+      final trackColor = allowed
+          ? MyTheme.accent
+          : (isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1));
+
+      return Tooltip(
+        message: isZh
+            ? (allowed ? '已允许他人远程协助' : '已关闭他人远程协助')
+            : (allowed
+                ? 'Remote assistance enabled'
+                : 'Remote assistance disabled'),
+        child: MouseRegion(
+          cursor: busy ? SystemMouseCursors.basic : SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: busy
+                ? null
+                : () async {
+                    _remoteAssistSwitching.value = true;
+                    try {
+                      await RemoteAssistController.setAllowed(!allowed);
+                    } finally {
+                      if (mounted) {
+                        _remoteAssistSwitching.value = false;
+                      }
+                    }
+                  },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
+              width: 44,
+              height: 24,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: trackColor,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: AnimatedAlign(
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
+                alignment:
+                    allowed ? Alignment.centerRight : Alignment.centerLeft,
+                child: Container(
+                  width: 18,
+                  height: 18,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white,
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.16),
+                        blurRadius: 3,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
   }
 
   Widget _buildBlock({required Widget child}) {
@@ -301,17 +929,20 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         Theme.of(context).textTheme.titleLarge?.color?.withOpacity(0.55);
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      height: 74,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
         color: slotBg,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: slotBorder),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
@@ -433,20 +1064,23 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         model.verificationMethod != kUsePermanentPassword;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      height: 74,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
         color: slotBg,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: slotBorder),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
               mainAxisSize: MainAxisSize.min,
               children: [
-                AutoSizeText(
+                Text(
                   translate("One-time Password"),
                   style: TextStyle(
                     fontSize: 11,
@@ -454,6 +1088,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                     color: textColor?.withOpacity(0.55),
                   ),
                   maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 2),
                 GestureDetector(
@@ -590,7 +1225,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   }
 
   Widget buildHelpCards(String updateUrl) {
-    if (isWindows &&
+    if (false &&
+        isWindows &&
         !bind.isDisableInstallation() &&
         bind.mainIsInstalled() &&
         !bind.isOutgoingOnly() &&
@@ -632,7 +1268,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       return buildInstallCard("", systemError, "", () {});
     }
 
-    if (isWindows && !bind.isDisableInstallation()) {
+    if (false && isWindows && !bind.isDisableInstallation()) {
       if (!bind.mainIsInstalled()) {
         return buildInstallCard(
             "", bind.isOutgoingOnly() ? "" : "install_tip", "Install",
@@ -880,6 +1516,14 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   @override
   void initState() {
     super.initState();
+    if (bind.getLocalFlutterOption(k: 'uu-default-remote-modify-init') != 'Y') {
+      bind.mainSetOption(
+          key: kOptionAllowRemoteConfigModification, value: 'Y');
+      bind.mainSetLocalOption(
+          key: kOptionAllowRemoteCmModification, value: 'Y');
+      bind.setLocalFlutterOption(k: 'uu-default-remote-modify-init', v: 'Y');
+    }
+    ensureDefaultBuiltinServerMigrationOnce();
     _updateTimer = periodic_immediate(const Duration(seconds: 1), () async {
       await gFFI.serverModel.fetchID();
       final error = await bind.mainGetError();
@@ -974,6 +1618,18 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         await rustDeskWinManager.registerActiveWindow(call.arguments["id"]);
       } else if (call.method == kWindowEventHide) {
         await rustDeskWinManager.unregisterActiveWindow(call.arguments['id']);
+      } else if (call.method == kWindowEventRemoteSessionsChanged) {
+        try {
+          final args = jsonDecode(call.arguments as String);
+          final wId = args['window_id'] as int?;
+          final ids = (args['peer_ids'] as List?)
+                  ?.map((e) => e.toString())
+                  .toList() ??
+              const <String>[];
+          if (wId != null) {
+            rustDeskWinManager.updateRemoteWindowPeerIds(wId, ids);
+          }
+        } catch (_) {}
       } else if (call.method == kWindowConnect) {
         await connectMainDesktop(
           call.arguments['id'],
@@ -1069,11 +1725,15 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   }
 }
 
-void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
+Future<bool> setPasswordDialog({VoidCallback? notEmptyCallback}) async {
   final p0 = TextEditingController(text: "");
   final p1 = TextEditingController(text: "");
-  var errMsg0 = "";
-  var errMsg1 = "";
+  final f0 = FocusNode();
+  final f1 = FocusNode();
+  var errMsg = "";
+  var obscure0 = true;
+  var obscure1 = true;
+  var savedNonEmpty = false;
   final localPasswordSet =
       (await bind.mainGetCommon(key: "local-permanent-password-set")) == "true";
   final permanentPasswordSet =
@@ -1081,21 +1741,72 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
   final presetPassword = permanentPasswordSet && !localPasswordSet;
   var canSubmit = false;
   final RxString rxPass = "".obs;
-  final rules = [
+  final rules = <ValidationRule>[
     DigitValidationRule(),
-    UppercaseValidationRule(),
     LowercaseValidationRule(),
-    // SpecialCharacterValidationRule(),
-    MinCharactersValidationRule(8),
+    MinCharactersValidationRule(6),
   ];
   final maxLength = bind.mainMaxEncryptLen();
   final statusTip = localPasswordSet
       ? translate('password-hidden-tip')
       : (presetPassword ? translate('preset-password-in-use-tip') : '');
-  final showStatusTipOnMobile =
-      statusTip.isNotEmpty && !isDesktop && !isWebDesktop;
 
-  gFFI.dialogManager.show((setState, close, context) {
+  Future.delayed(const Duration(milliseconds: 100), () {
+    if (f0.canRequestFocus) f0.requestFocus();
+  });
+
+  await gFFI.dialogManager.show((setState, close, context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isZh = (Localizations.maybeLocaleOf(context)?.languageCode ?? '')
+            .toLowerCase()
+            .startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').toLowerCase().startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').isEmpty;
+    final inputFill =
+        isDark ? const Color(0xFF141821) : const Color(0xFFF6F8FC);
+    final inputBorder =
+        isDark ? const Color(0xFF262E3E) : const Color(0xFFE2E8F0);
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    InputDecoration fieldDeco(
+        String hint, bool obscured, VoidCallback toggleObscure) {
+      return InputDecoration(
+        hintText: hint,
+        hintStyle: TextStyle(fontSize: 13.5, color: muted.withOpacity(0.8)),
+        counterText: '',
+        filled: true,
+        fillColor: inputFill,
+        isDense: true,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+        prefixIcon: Padding(
+          padding: const EdgeInsets.all(11),
+          child: UuSvgIcon('key-round', size: 16, color: muted),
+        ),
+        suffixIcon: IconButton(
+          splashRadius: 16,
+          icon: UuSvgIcon(
+            obscured ? 'eye-off' : 'eye',
+            size: 16,
+            color: muted,
+          ),
+          onPressed: toggleObscure,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: inputBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: inputBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: MyTheme.accent, width: 1.5),
+        ),
+      );
+    }
+
     updateCanSubmit() {
       canSubmit = p0.text.trim().isNotEmpty || p1.text.trim().isNotEmpty;
     }
@@ -1104,205 +1815,378 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
       if (!canSubmit) {
         return;
       }
-      setState(() {
-        errMsg0 = "";
-        errMsg1 = "";
-      });
+      setState(() => errMsg = "");
       final pass = p0.text.trim();
       if (pass.isNotEmpty) {
         final Iterable violations = rules.where((r) => !r.validate(pass));
         if (violations.isNotEmpty) {
           setState(() {
-            errMsg0 =
-                '${translate('Prompt')}: ${violations.map((r) => r.name).join(', ')}';
+            errMsg = violations.map((r) => r.name).join('、');
           });
+          f0.requestFocus();
           return;
         }
       }
       if (p1.text.trim() != pass) {
         setState(() {
-          errMsg1 =
-              '${translate('Prompt')}: ${translate("The confirmation is not identical.")}';
+          errMsg = translate("The confirmation is not identical.");
         });
+        f1.requestFocus();
         return;
       }
       final ok = await bind.mainSetPermanentPasswordWithResult(password: pass);
       if (!ok) {
         setState(() {
-          errMsg0 = '${translate('Prompt')}: ${translate("Failed")}';
+          errMsg = translate("Failed");
         });
         return;
       }
+      await bind.setLocalFlutterOption(
+          k: 'uu-permanent-password-value', v: pass);
       if (pass.isNotEmpty) {
+        savedNonEmpty = true;
         notEmptyCallback?.call();
       }
       close();
+      showVantToast(
+        isZh ? '固定密码已更新' : translate('Successful'),
+        icon: Icons.check_circle_outline_rounded,
+      );
     }
 
     return CustomAlertDialog(
+      titlePadding: const EdgeInsets.fromLTRB(24, 22, 20, 6),
+      contentBoxConstraints:
+          const BoxConstraints(minWidth: 380, maxWidth: 420),
       title: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.key, color: MyTheme.accent),
-          Text(translate("Set Password")).paddingOnly(left: 10),
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: MyTheme.accent.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            alignment: Alignment.center,
+            child:
+                const UuSvgIcon('key-round', size: 19, color: MyTheme.accent),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  translate("Set Password"),
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  isZh
+                      ? '设置用于无人值守连接的固定访问密码'
+                      : 'Set a permanent password for unattended access',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w400,
+                    color: muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: 500),
+      content: Padding(
+        padding: const EdgeInsets.only(top: 12, bottom: 4),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
-              height: showStatusTipOnMobile ? 0.0 : 6.0,
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    obscureText: true,
-                    decoration: InputDecoration(
-                        labelText: translate('Password'),
-                        errorText: errMsg0.isNotEmpty ? errMsg0 : null),
-                    controller: p0,
-                    autofocus: true,
-                    onChanged: (value) {
-                      rxPass.value = value.trim();
-                      setState(() {
-                        errMsg0 = '';
-                        updateCanSubmit();
-                      });
-                    },
-                    maxLength: maxLength,
-                  ).workaroundFreezeLinuxMint(),
-                ),
+            TextField(
+              controller: p0,
+              focusNode: f0,
+              obscureText: obscure0,
+              keyboardType: TextInputType.visiblePassword,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[\x20-\x7E]')),
               ],
+              autocorrect: false,
+              enableSuggestions: false,
+              maxLength: maxLength,
+              textInputAction: TextInputAction.next,
+              onSubmitted: (_) => f1.requestFocus(),
+              onChanged: (value) {
+                rxPass.value = value.trim();
+                setState(() {
+                  errMsg = '';
+                  updateCanSubmit();
+                });
+              },
+              style: const TextStyle(fontSize: 14),
+              decoration: fieldDeco(
+                translate('Password'),
+                obscure0,
+                () => setState(() => obscure0 = !obscure0),
+              ),
+            ).workaroundFreezeLinuxMint(),
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 10),
+              child: PasswordStrengthIndicator(password: rxPass),
             ),
-            Row(
-              children: [
-                Expanded(child: PasswordStrengthIndicator(password: rxPass)),
+            TextField(
+              controller: p1,
+              focusNode: f1,
+              obscureText: obscure1,
+              keyboardType: TextInputType.visiblePassword,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[\x20-\x7E]')),
               ],
-            ).marginOnly(top: 2, bottom: showStatusTipOnMobile ? 2 : 8),
-            SizedBox(
-              height: showStatusTipOnMobile ? 0.0 : 8.0,
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    obscureText: true,
-                    decoration: InputDecoration(
-                        labelText: translate('Confirmation'),
-                        errorText: errMsg1.isNotEmpty ? errMsg1 : null),
-                    controller: p1,
-                    onChanged: (value) {
-                      setState(() {
-                        errMsg1 = '';
-                        updateCanSubmit();
-                      });
-                    },
-                    maxLength: maxLength,
-                  ).workaroundFreezeLinuxMint(),
-                ),
-              ],
-            ),
-            if (statusTip.isNotEmpty)
-              Row(
-                children: [
-                  Icon(Icons.info, color: Colors.amber, size: 18)
-                      .marginOnly(right: 6),
-                  Expanded(
-                      child: Text(
-                    statusTip,
-                    style: const TextStyle(fontSize: 13, height: 1.1),
-                  ))
-                ],
-              ).marginOnly(top: 6, bottom: 2),
-            SizedBox(
-              height: showStatusTipOnMobile ? 0.0 : 8.0,
-            ),
+              autocorrect: false,
+              enableSuggestions: false,
+              maxLength: maxLength,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => submit(),
+              onChanged: (value) {
+                setState(() {
+                  errMsg = '';
+                  updateCanSubmit();
+                });
+              },
+              style: const TextStyle(fontSize: 14),
+              decoration: fieldDeco(
+                translate('Confirmation'),
+                obscure1,
+                () => setState(() => obscure1 = !obscure1),
+              ),
+            ).workaroundFreezeLinuxMint(),
+            const SizedBox(height: 12),
             Obx(() => Wrap(
-                  runSpacing: showStatusTipOnMobile ? 2.0 : 8.0,
-                  spacing: 4,
+                  runSpacing: 6,
+                  spacing: 6,
                   children: rules.map((e) {
-                    var checked = e.validate(rxPass.value.trim());
-                    return Chip(
-                        label: Text(
-                          e.name,
-                          style: TextStyle(
-                              color: checked
-                                  ? const Color(0xFF0A9471)
-                                  : Color.fromARGB(255, 198, 86, 157)),
-                        ),
-                        backgroundColor: checked
-                            ? const Color(0xFFD0F7ED)
-                            : Color.fromARGB(255, 247, 205, 232));
+                    final checked = e.validate(rxPass.value.trim());
+                    return Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: checked
+                            ? const Color(0xFF10B981).withOpacity(0.12)
+                            : (isDark
+                                ? const Color(0xFF1E2534)
+                                : const Color(0xFFF1F5F9)),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            checked
+                                ? Icons.check_circle_rounded
+                                : Icons.circle_outlined,
+                            size: 13,
+                            color: checked ? const Color(0xFF10B981) : muted,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            e.name,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight:
+                                  checked ? FontWeight.w500 : FontWeight.w400,
+                              color: checked ? const Color(0xFF10B981) : muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
                   }).toList(),
-                ))
-          ],
-        ),
-      ),
-      actions: (() {
-        final cancelButton = dialogButton(
-          "Cancel",
-          icon: Icon(Icons.close_rounded),
-          onPressed: close,
-          isOutline: true,
-        );
-        final removeButton = dialogButton(
-          "Remove",
-          icon: Icon(Icons.delete_outline_rounded),
-          onPressed: () async {
-            setState(() {
-              errMsg0 = "";
-              errMsg1 = "";
-            });
-            final ok =
-                await bind.mainSetPermanentPasswordWithResult(password: "");
-            if (!ok) {
-              setState(() {
-                errMsg0 = '${translate('Prompt')}: ${translate("Failed")}';
-              });
-              return;
-            }
-            close();
-          },
-          buttonStyle: ButtonStyle(
-              backgroundColor: MaterialStatePropertyAll(Colors.red)),
-        );
-        final okButton = dialogButton(
-          "OK",
-          icon: Icon(Icons.done_rounded),
-          onPressed: canSubmit ? submit : null,
-        );
-        if (!isDesktop && !isWebDesktop && localPasswordSet) {
-          return [
-            Align(
-              alignment: Alignment.centerRight,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
+                )),
+            if (statusTip.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF59E0B).withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                      color: const Color(0xFFF59E0B).withOpacity(0.25)),
+                ),
                 child: Row(
-                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    cancelButton,
-                    const SizedBox(width: 4),
-                    removeButton,
-                    const SizedBox(width: 4),
-                    okButton,
+                    const Icon(Icons.info_outline_rounded,
+                        size: 15, color: Color(0xFFF59E0B)),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        statusTip,
+                        style: TextStyle(fontSize: 12, color: muted),
+                      ),
+                    ),
                   ],
                 ),
               ),
+            ],
+            if (errMsg.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEF4444).withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                      color: const Color(0xFFEF4444).withOpacity(0.28)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.error_outline_rounded,
+                        size: 16, color: Color(0xFFEF4444)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        errMsg,
+                        style: const TextStyle(
+                            fontSize: 12.5, color: Color(0xFFEF4444)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                if (localPasswordSet) ...[
+                  SizedBox(
+                    height: 38,
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFFEF4444),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                      ),
+                      onPressed: () async {
+                        setState(() => errMsg = "");
+                        final ok = await bind.mainSetPermanentPasswordWithResult(
+                            password: "");
+                        if (!ok) {
+                          setState(() => errMsg = translate("Failed"));
+                          return;
+                        }
+                        close();
+                        showVantToast(
+                          isZh ? '已清除固定密码' : translate('Successful'),
+                          icon: Icons.check_circle_outline_rounded,
+                        );
+                      },
+                      child: Text(
+                        translate('Remove'),
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  ),
+                ],
+                const Spacer(),
+                SizedBox(
+                  height: 38,
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: inputBorder),
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                    ),
+                    onPressed: close,
+                    child: Text(
+                      translate('Cancel'),
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: Theme.of(context).textTheme.bodyMedium?.color,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  height: 38,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: MyTheme.accent,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: MyTheme.accent.withOpacity(0.45),
+                      disabledForegroundColor: Colors.white.withOpacity(0.85),
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(horizontal: 22),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                    ),
+                    onPressed: canSubmit ? submit : null,
+                    child: Text(
+                      translate('OK'),
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ];
-        }
-        return [
-          cancelButton,
-          if (localPasswordSet) removeButton,
-          okButton,
-        ];
-      })(),
+          ],
+        ),
+      ),
       onSubmit: canSubmit ? submit : null,
       onCancel: close,
     );
   });
+
+  p0.dispose();
+  p1.dispose();
+  f0.dispose();
+  f1.dispose();
+  return savedNonEmpty;
+}
+
+
+Directory _homeCmIpcDir() {
+  final base = Platform.environment['LOCALAPPDATA'];
+  final dir = (base != null && base.isNotEmpty)
+      ? Directory('$base\\RustDesk')
+      : Directory.systemTemp;
+  if (!dir.existsSync()) {
+    try {
+      dir.createSync(recursive: true);
+    } catch (_) {}
+  }
+  return dir;
+}
+
+String _readCmActiveInfoFile() {
+  try {
+    final f =
+        File('${_homeCmIpcDir().path}${Platform.pathSeparator}cm_active_info.json');
+    if (f.existsSync()) {
+      return f.readAsStringSync();
+    }
+  } catch (_) {}
+  return '';
+}
+
+void _triggerCmDisconnectFile() {
+  try {
+    final f =
+        File('${_homeCmIpcDir().path}${Platform.pathSeparator}cm_disconnect.req');
+    f.writeAsStringSync(
+        DateTime.now().millisecondsSinceEpoch.toString(),
+        flush: true);
+  } catch (_) {}
 }

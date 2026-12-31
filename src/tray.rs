@@ -28,7 +28,7 @@ fn make_tray() -> hbb_common::ResultType<()> {
     use hbb_common::anyhow::Context;
     use tao::event_loop::{ControlFlow, EventLoopBuilder};
     use tray_icon::{
-        menu::{Menu, MenuEvent, MenuItem},
+        menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
         TrayIcon, TrayIconBuilder, TrayIconEvent as TrayEvent,
     };
 
@@ -67,19 +67,28 @@ fn make_tray() -> hbb_common::ResultType<()> {
     let hide_stop_service = crate::ui_interface::get_builtin_option(
         keys::OPTION_HIDE_STOP_SERVICE,
     ) == "Y";
-    // The tray icon is only shown when the service is running, so we don't need to check
-    // the `stop-service` option here.
-    let quit_i = if !hide_stop_service {
-        Some(MenuItem::new(translate("Stop service".to_owned()), true, None))
+
+    let open_i = MenuItem::new("显示主界面", true, None);
+    let lock_i = if !hide_stop_service {
+        Some(MenuItem::new("安全锁定", true, None))
     } else {
         None
     };
-    let open_i = MenuItem::new(translate("Open".to_owned()), true, None);
-    if let Some(quit_i) = &quit_i {
-        tray_menu.append_items(&[&open_i, quit_i]).ok();
-    } else {
-        tray_menu.append_items(&[&open_i]).ok();
+    let help_i = MenuItem::new("帮助与反馈", true, None);
+    let sep1 = PredefinedMenuItem::separator();
+    let update_i = MenuItem::new("检查更新", true, None);
+    let sep2 = PredefinedMenuItem::separator();
+    let quit_i = MenuItem::new("退出", true, None);
+
+    tray_menu.append(&open_i).ok();
+    if let Some(lock_i) = &lock_i {
+        tray_menu.append(lock_i).ok();
     }
+    tray_menu.append(&help_i).ok();
+    tray_menu.append(&sep1).ok();
+    tray_menu.append(&update_i).ok();
+    tray_menu.append(&sep2).ok();
+    tray_menu.append(&quit_i).ok();
     let tooltip = |count: usize| {
         if count == 0 {
             format!(
@@ -164,9 +173,8 @@ fn make_tray() -> hbb_common::ResultType<()> {
             }
             #[cfg(target_os = "windows")]
             {
-                // Required since tray-icon 0.17
-                // Fixes #15215, #15222, #15410
-                builder = builder.with_menu_on_left_click(false);
+                // Prioritize showing the tray menu on left click (UU Remote style).
+                builder = builder.with_menu_on_left_click(true);
             }
             let tray = builder.build();
             match tray {
@@ -188,59 +196,71 @@ fn make_tray() -> hbb_common::ResultType<()> {
         }
 
         if let Ok(event) = menu_channel.try_recv() {
-            if let Some(quit_i) = &quit_i {
-                if event.id == quit_i.id() {
-                    /* failed in windows, seems no permission to check system process
-                    if !crate::check_process("--server", false) {
-                        *control_flow = ControlFlow::Exit;
-                        return;
+            if event.id == open_i.id() {
+                open_func();
+            } else if lock_i.as_ref().map_or(false, |item| event.id == item.id()) {
+                #[cfg(windows)]
+                {
+                    let is_stopped = hbb_common::config::Config::get_option("stop-service") == "Y";
+                    if is_stopped {
+                        hbb_common::config::Config::set_option("stop-service".into(), "".into());
+                        crate::platform::install_service();
+                    } else {
+                        hbb_common::config::Config::set_option("stop-service".into(), "Y".into());
+                        crate::platform::uninstall_service(false, false);
                     }
-                    */
-                    // Remove the icon first: on success `uninstall_service()` ends
-                    // this process with `std::process::exit`, which skips the
-                    // destructor that would remove it, leaving a ghost icon behind.
-                    #[cfg(windows)]
-                    let _ = _tray_icon
-                        .lock()
-                        .unwrap()
-                        .as_mut()
-                        .map(|t| t.set_visible(false));
+                }
+            } else if event.id == help_i.id() {
+                #[cfg(windows)]
+                if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+                    let dir = std::path::PathBuf::from(local_app_data).join("RustDesk");
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = std::fs::write(dir.join("tray_action.flag"), "help");
+                }
+                open_func();
+            } else if event.id == update_i.id() {
+                #[cfg(windows)]
+                if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+                    let dir = std::path::PathBuf::from(local_app_data).join("RustDesk");
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = std::fs::write(dir.join("tray_action.flag"), "check_update");
+                }
+                open_func();
+            } else if event.id == quit_i.id() {
+                #[cfg(windows)]
+                let _ = _tray_icon
+                    .lock()
+                    .unwrap()
+                    .as_mut()
+                    .map(|t| t.set_visible(false));
+                if !hide_stop_service {
                     if !crate::platform::uninstall_service(false, false) {
                         *control_flow = ControlFlow::Exit;
                     }
-                    // Still alive, so stopping the service failed or was cancelled
-                    // in the UAC prompt. Show the icon again.
-                    #[cfg(windows)]
-                    let _ = _tray_icon
-                        .lock()
-                        .unwrap()
-                        .as_mut()
-                        .map(|t| t.set_visible(true));
-                } else if event.id == open_i.id() {
-                    open_func();
+                } else {
+                    *control_flow = ControlFlow::Exit;
                 }
-            } else if event.id == open_i.id() {
-                open_func();
+                #[cfg(windows)]
+                let _ = _tray_icon
+                    .lock()
+                    .unwrap()
+                    .as_mut()
+                    .map(|t| t.set_visible(true));
             }
         }
 
         if let Ok(_event) = tray_channel.try_recv() {
             #[cfg(target_os = "windows")]
             match _event {
-                TrayEvent::Click {
-                    button,
-                    button_state,
+                TrayEvent::DoubleClick {
+                    button: tray_icon::MouseButton::Left,
                     ..
                 } => {
-                    if button == tray_icon::MouseButton::Left
-                        && button_state == tray_icon::MouseButtonState::Up
-                    {
-                        if last_click.elapsed() < std::time::Duration::from_secs(1) {
-                            return;
-                        }
-                        open_func();
-                        last_click = std::time::Instant::now();
+                    if last_click.elapsed() < std::time::Duration::from_secs(1) {
+                        return;
                     }
+                    open_func();
+                    last_click = std::time::Instant::now();
                 }
                 _ => {}
             }

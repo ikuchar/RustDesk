@@ -297,7 +297,7 @@ class GroupModel {
   void _saveCache() {
     try {
       final map = (<String, dynamic>{
-        "access_token": bind.mainGetLocalOption(key: 'access_token'),
+        "access_token": getApiAccessToken(),
         "device_groups": deviceGroups.map((e) => e.toGroupCacheJson()).toList(),
         "users": users.map((e) => e.toGroupCacheJson()).toList(),
         'peers': peers.map((e) => e.toGroupCacheJson()).toList()
@@ -312,7 +312,7 @@ class GroupModel {
     try {
       if (_cacheLoadOnceFlag || groupLoading.value || initialized) return;
       _cacheLoadOnceFlag = true;
-      final access_token = bind.mainGetLocalOption(key: 'access_token');
+      final access_token = getApiAccessToken();
       if (access_token.isEmpty) return;
       final cache = await bind.mainLoadGroup();
       if (groupLoading.value) return;

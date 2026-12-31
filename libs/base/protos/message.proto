@@ -86,6 +86,8 @@ message LoginRequest {
   string avatar = 17;
   bytes trusted_device_v2_token = 18;
   bool trusted_device_v2_supported = 19;
+  string account_token = 20;
+  string my_hostname = 21;
 }
 
 message Terminal {
@@ -901,6 +903,17 @@ message ScreenshotResponse {
   bytes data = 3;
 }
 
+message WallpaperRequest {
+  string sid = 1;
+}
+
+message WallpaperResponse {
+  string sid = 1;
+  // empty if success
+  string msg = 2;
+  bytes data = 3;
+}
+
 // Terminal messages - standalone feature like FileAction
 message OpenTerminal {
   int32 terminal_id = 1;  // 0 for default terminal
@@ -1037,5 +1050,7 @@ message Message {
     PortForwardChannel port_forward_channel = 33;
     // Auto Login: the peer types the password only if it is at its logon or lock screen.
     OSLogin os_login = 34;
+    WallpaperRequest wallpaper_request = 35;
+    WallpaperResponse wallpaper_response = 36;
   }
 }

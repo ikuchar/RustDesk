@@ -14,6 +14,7 @@ import '../../common.dart';
 import '../../consts.dart';
 import './dialog.dart';
 import './oidc_auth_status.dart';
+import './uu_popup_menu.dart';
 
 const kOpSvgList = [
   'github',
@@ -629,71 +630,226 @@ class LoginWidgetOP extends StatelessWidget {
   }
 }
 
-class LoginWidgetUserPass extends StatelessWidget {
+class LoginWidgetUserPass extends StatefulWidget {
   final TextEditingController username;
   final TextEditingController pass;
   final String? usernameMsg;
   final String? passMsg;
+  final String? generalErrorMsg;
   final bool isInProgress;
   final RxString curOP;
   final Function() onLogin;
+  final VoidCallback? onUsernameChanged;
+  final VoidCallback? onPasswordChanged;
   final FocusNode? userFocusNode;
+  final FocusNode? passFocusNode;
+
   const LoginWidgetUserPass({
     Key? key,
     this.userFocusNode,
+    this.passFocusNode,
     required this.username,
     required this.pass,
     required this.usernameMsg,
     required this.passMsg,
+    this.generalErrorMsg,
     required this.isInProgress,
     required this.curOP,
     required this.onLogin,
+    this.onUsernameChanged,
+    this.onPasswordChanged,
   }) : super(key: key);
 
   @override
+  State<LoginWidgetUserPass> createState() => _LoginWidgetUserPassState();
+}
+
+class _LoginWidgetUserPassState extends State<LoginWidgetUserPass> {
+  bool _obscurePassword = true;
+
+  @override
   Widget build(BuildContext context) {
-    return Padding(
-        padding: EdgeInsets.all(0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            const SizedBox(height: 8.0),
-            DialogTextField(
-                title: translate(DialogTextField.kUsernameTitle),
-                controller: username,
-                focusNode: userFocusNode,
-                prefixIcon: DialogTextField.kUsernameIcon,
-                errorText: usernameMsg),
-            PasswordWidget(
-              controller: pass,
-              autoFocus: false,
-              reRequestFocus: true,
-              errorText: passMsg,
-            ),
-            // NOT use Offstage to wrap LinearProgressIndicator
-            if (isInProgress) const LinearProgressIndicator(),
-            const SizedBox(height: 12.0),
-            FittedBox(
-                child:
-                    Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Container(
-                height: 38,
-                width: 200,
-                child: Obx(() => ElevatedButton(
-                      child: Text(
-                        translate('Login'),
-                        style: TextStyle(fontSize: 16),
-                      ),
-                      onPressed: curOP.value.isEmpty && !isInProgress
-                          ? () {
-                              onLogin();
-                            }
-                          : null,
-                    )),
-              ),
-            ])),
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final inputFill =
+        isDark ? const Color(0xFF141821) : const Color(0xFFF6F8FC);
+    final inputBorder =
+        isDark ? const Color(0xFF262E3E) : const Color(0xFFE2E8F0);
+    final labelColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    InputDecoration fieldDecoration({
+      required String hintText,
+      required IconData icon,
+      String? errorText,
+      Widget? suffixIcon,
+    }) {
+      return InputDecoration(
+        hintText: hintText,
+        hintStyle: TextStyle(fontSize: 13.5, color: labelColor.withOpacity(0.8)),
+        errorText: errorText,
+        errorStyle: const TextStyle(fontSize: 12),
+        filled: true,
+        fillColor: inputFill,
+        isDense: true,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+        prefixIcon: Icon(icon, size: 18, color: labelColor),
+        suffixIcon: suffixIcon,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: inputBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: inputBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: MyTheme.accent, width: 1.5),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: Color(0xFFEF4444)),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: Color(0xFFEF4444), width: 1.5),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: widget.username,
+          focusNode: widget.userFocusNode,
+          enabled: !widget.isInProgress,
+          autocorrect: false,
+          enableSuggestions: false,
+          textInputAction: TextInputAction.next,
+          onChanged: (_) => widget.onUsernameChanged?.call(),
+          onSubmitted: (_) => widget.passFocusNode?.requestFocus(),
+          style: const TextStyle(fontSize: 14),
+          decoration: fieldDecoration(
+            hintText: translate(DialogTextField.kUsernameTitle),
+            icon: Icons.person_outline_rounded,
+            errorText: widget.usernameMsg,
+          ),
+        ).workaroundFreezeLinuxMint(),
+        const SizedBox(height: 12),
+        TextField(
+          controller: widget.pass,
+          focusNode: widget.passFocusNode,
+          enabled: !widget.isInProgress,
+          obscureText: _obscurePassword,
+          keyboardType: TextInputType.visiblePassword,
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[\x20-\x7E]')),
           ],
-        ));
+          autocorrect: false,
+          enableSuggestions: false,
+          textInputAction: TextInputAction.done,
+          onChanged: (_) => widget.onPasswordChanged?.call(),
+          onSubmitted: (_) => widget.onLogin(),
+          style: const TextStyle(fontSize: 14),
+          decoration: fieldDecoration(
+            hintText: translate('Password'),
+            icon: Icons.lock_outline_rounded,
+            errorText: widget.passMsg,
+            suffixIcon: IconButton(
+              splashRadius: 16,
+              icon: Icon(
+                _obscurePassword
+                    ? Icons.visibility_off_outlined
+                    : Icons.visibility_outlined,
+                size: 18,
+                color: labelColor,
+              ),
+              onPressed: () =>
+                  setState(() => _obscurePassword = !_obscurePassword),
+            ),
+          ),
+        ).workaroundFreezeLinuxMint(),
+        if (widget.generalErrorMsg != null &&
+            widget.generalErrorMsg!.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEF4444).withOpacity(0.08),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                  color: const Color(0xFFEF4444).withOpacity(0.28)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.error_outline_rounded,
+                    size: 16, color: Color(0xFFEF4444)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.generalErrorMsg!,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: Color(0xFFEF4444),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 18),
+        SizedBox(
+          height: 42,
+          child: Obx(() => ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: MyTheme.accent,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: MyTheme.accent.withOpacity(0.55),
+                  disabledForegroundColor: Colors.white.withOpacity(0.85),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: widget.curOP.value.isEmpty && !widget.isInProgress
+                    ? () => widget.onLogin()
+                    : null,
+                child: widget.isInProgress
+                    ? Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            translate('Login'),
+                            style: const TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      )
+                    : Text(
+                        translate('Login'),
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+              )),
+        ),
+      ],
+    );
   }
 }
 
@@ -723,26 +879,46 @@ Future<bool?> _openLoginDialogOnce() async {
 Future<bool?> _openLoginDialog() async {
   final hideAccountPasswordLogin =
       bind.mainGetBuildinOption(key: kOptionHideAccountPasswordLogin) == 'Y';
-  var username =
-      TextEditingController(text: UserModel.getLocalUserInfo()?['name'] ?? '');
-  var password = TextEditingController();
+  final savedName = (UserModel.getLocalUserInfo()?['name'] ?? '').toString();
+  final username = TextEditingController(text: savedName);
+  final password = TextEditingController();
+  final regUsername = TextEditingController();
+  final regEmail = TextEditingController();
+  final regPassword = TextEditingController();
+  final regConfirm = TextEditingController();
   final userFocusNode = FocusNode();
+  final passFocusNode = FocusNode();
+  final regUserFocusNode = FocusNode();
+  final regEmailFocusNode = FocusNode();
+  final regPassFocusNode = FocusNode();
+  final regConfirmFocusNode = FocusNode();
   if (!hideAccountPasswordLogin) {
-    userFocusNode.requestFocus();
-    Timer(Duration(milliseconds: 100), () => userFocusNode..requestFocus());
+    Timer(const Duration(milliseconds: 120), () {
+      if (savedName.trim().isEmpty) {
+        if (userFocusNode.canRequestFocus) userFocusNode.requestFocus();
+      } else {
+        if (passFocusNode.canRequestFocus) passFocusNode.requestFocus();
+      }
+    });
   }
 
   String? usernameMsg;
   String? passwordMsg;
+  String? generalErrorMsg;
+  String? regErrorMsg;
   var isInProgress = false;
+  var isRegisterMode = false;
+  var regObscure1 = true;
+  var regObscure2 = true;
   final oidcAuth = _OidcAuthController();
   final curOP = oidcAuth.curOP;
-  // Track hover state for the close icon
   bool isCloseHovered = false;
 
   final loginOptions = [].obs;
   final loginOptionsError = Rxn<Object>();
   final loginOptionsInProgress = hideAccountPasswordLogin.obs;
+  final registerEnabled = RxnBool();
+
   fetchLoginOptions() async {
     loginOptionsInProgress.value = true;
     try {
@@ -756,20 +932,27 @@ Future<bool?> _openLoginDialog() async {
     }
   }
 
-  Future.delayed(Duration.zero, fetchLoginOptions);
+  fetchRegisterEnabled() async {
+    registerEnabled.value = await UserModel.queryRegisterEnabled();
+  }
+
+  Future.delayed(Duration.zero, () {
+    fetchLoginOptions();
+    fetchRegisterEnabled();
+  });
 
   final res = await gFFI.dialogManager.show<bool>((setState, close, context) {
-    username.addListener(() {
-      if (usernameMsg != null) {
-        setState(() => usernameMsg = null);
-      }
-    });
-
-    password.addListener(() {
-      if (passwordMsg != null) {
-        setState(() => passwordMsg = null);
-      }
-    });
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isZh = (Localizations.maybeLocaleOf(context)?.languageCode ?? '')
+            .toLowerCase()
+            .startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').toLowerCase().startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').isEmpty;
+    final inputFill =
+        isDark ? const Color(0xFF141821) : const Color(0xFFF6F8FC);
+    final inputBorder =
+        isDark ? const Color(0xFF262E3E) : const Color(0xFFE2E8F0);
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     onDialogCancel() {
       isInProgress = false;
@@ -782,8 +965,7 @@ Future<bool?> _openLoginDialog() async {
         case HttpType.kAuthResTypeToken:
           if (resp.access_token != null) {
             if (storeIfAccessToken) {
-              await bind.mainSetLocalOption(
-                  key: 'access_token', value: resp.access_token!);
+              await setApiAccessToken(resp.access_token!);
               await bind.mainSetLocalOption(
                   key: 'user_info', value: jsonEncode(resp.user ?? {}));
             }
@@ -801,7 +983,7 @@ Future<bool?> _openLoginDialog() async {
           } else if (resp.tfa_type == HttpType.kAuthResTypeTfaCheck) {
             isEmailVerification = false;
           } else {
-            passwordMsg = "Failed, bad tfa type from server";
+            generalErrorMsg = "Failed, bad tfa type from server";
           }
           if (isEmailVerification != null) {
             if (isMobile) {
@@ -810,21 +992,18 @@ Future<bool?> _openLoginDialog() async {
                   resp.user, resp.secret, isEmailVerification);
             } else {
               setState(() => isInProgress = false);
-              // Workaround for web, close the dialog first, then show the verification code dialog.
-              // Otherwise, the text field will keep selecting the text and we can't input the code.
-              // Not sure why this happens.
               if (isWeb && close != null) close(null);
               final res = await verificationCodeDialog(
                   resp.user, resp.secret, isEmailVerification);
               if (res == true) {
-                if (!isWeb && close != null) close(false);
+                if (!isWeb && close != null) close(true);
                 return;
               }
             }
           }
           break;
         default:
-          passwordMsg = "Failed, bad response from server";
+          generalErrorMsg = "Failed, bad response from server";
           break;
       }
     }
@@ -833,20 +1012,33 @@ Future<bool?> _openLoginDialog() async {
       if (curOP.value.isNotEmpty || isInProgress) {
         return;
       }
-      // validate
-      if (username.text.isEmpty) {
-        setState(() => usernameMsg = translate('Username missed'));
+      final trimmedUser = username.text.trim();
+      if (trimmedUser.isEmpty) {
+        setState(() {
+          usernameMsg = translate('Username missed');
+          generalErrorMsg = null;
+        });
+        userFocusNode.requestFocus();
         return;
       }
       if (password.text.isEmpty) {
-        setState(() => passwordMsg = translate('Password missed'));
+        setState(() {
+          passwordMsg = translate('Password missed');
+          generalErrorMsg = null;
+        });
+        passFocusNode.requestFocus();
         return;
       }
       curOP.value = 'rustdesk';
-      setState(() => isInProgress = true);
+      setState(() {
+        isInProgress = true;
+        usernameMsg = null;
+        passwordMsg = null;
+        generalErrorMsg = null;
+      });
       try {
         final resp = await gFFI.userModel.login(LoginRequest(
-            username: username.text,
+            username: trimmedUser,
             password: password.text,
             id: await bind.mainGetMyId(),
             uuid: await bind.mainGetUuid(),
@@ -854,22 +1046,438 @@ Future<bool?> _openLoginDialog() async {
             type: HttpType.kAuthReqTypeAccount));
         await handleLoginResponse(resp, true, close);
       } on RequestException catch (err) {
-        passwordMsg = translate(err.cause);
+        generalErrorMsg = translate(err.cause);
       } catch (err) {
-        passwordMsg = "Unknown Error: $err";
+        generalErrorMsg = isZh ? '登录失败：$err' : 'Login failed: $err';
       }
       curOP.value = '';
-      setState(() => isInProgress = false);
+      if (context.mounted) {
+        setState(() => isInProgress = false);
+      }
+    }
+
+    onRegister() async {
+      if (curOP.value.isNotEmpty || isInProgress) {
+        return;
+      }
+      final u = regUsername.text.trim();
+      final e = regEmail.text.trim();
+      final p1 = regPassword.text;
+      final p2 = regConfirm.text;
+      if (u.length < 3) {
+        setState(() => regErrorMsg =
+            isZh ? '用户名至少需要 3 位字符' : 'Username must be at least 3 characters');
+        regUserFocusNode.requestFocus();
+        return;
+      }
+      if (p1.length < 6) {
+        setState(() => regErrorMsg =
+            isZh ? '密码至少需要 6 位字符' : 'Password must be at least 6 characters');
+        regPassFocusNode.requestFocus();
+        return;
+      }
+      if (p1 != p2) {
+        setState(() => regErrorMsg =
+            isZh ? '两次输入的密码不一致' : 'The two passwords do not match');
+        regConfirmFocusNode.requestFocus();
+        return;
+      }
+      curOP.value = 'rustdesk';
+      setState(() {
+        isInProgress = true;
+        regErrorMsg = null;
+      });
+      try {
+        await gFFI.userModel.register(
+          username: u,
+          password: p1,
+          confirmPassword: p2,
+          email: e,
+        );
+        showVantToast(
+          isZh ? '注册成功，正在登录...' : 'Registered, signing in...',
+          icon: Icons.check_circle_outline_rounded,
+        );
+        final resp = await gFFI.userModel.login(LoginRequest(
+          username: u,
+          password: p1,
+          id: await bind.mainGetMyId(),
+          uuid: await bind.mainGetUuid(),
+          autoLogin: true,
+          type: HttpType.kAuthReqTypeAccount,
+        ));
+        await handleLoginResponse(resp, true, close);
+      } on RequestException catch (err) {
+        regErrorMsg = err.cause.isNotEmpty ? err.cause : (isZh ? '注册失败' : 'Register failed');
+      } catch (err) {
+        regErrorMsg = isZh ? '注册失败：$err' : 'Register failed: $err';
+      }
+      curOP.value = '';
+      if (context.mounted) {
+        setState(() => isInProgress = false);
+      }
+    }
+
+    InputDecoration regFieldDeco({
+      required String hint,
+      required IconData icon,
+      Widget? suffixIcon,
+    }) {
+      return InputDecoration(
+        hintText: hint,
+        hintStyle: TextStyle(fontSize: 13.5, color: muted.withOpacity(0.8)),
+        filled: true,
+        fillColor: inputFill,
+        isDense: true,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+        prefixIcon: Icon(icon, size: 18, color: muted),
+        suffixIcon: suffixIcon,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: inputBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: inputBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: MyTheme.accent, width: 1.5),
+        ),
+      );
+    }
+
+    Widget buildModeTabs() {
+      if (hideAccountPasswordLogin) return const SizedBox.shrink();
+      final pillBg =
+          isDark ? const Color(0xFF141821) : const Color(0xFFF1F5F9);
+      final activeBg = isDark ? const Color(0xFF1F2737) : Colors.white;
+      Widget tabItem(String label, bool active, VoidCallback onTap) {
+        return Expanded(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: isInProgress ? null : onTap,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              height: 34,
+              decoration: BoxDecoration(
+                color: active ? activeBg : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                boxShadow: active && !isDark
+                    ? [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.05),
+                          blurRadius: 4,
+                          offset: const Offset(0, 1),
+                        ),
+                      ]
+                    : null,
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  color: active
+                      ? MyTheme.accent
+                      : (isDark
+                          ? const Color(0xFF94A3B8)
+                          : const Color(0xFF64748B)),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      return Container(
+        padding: const EdgeInsets.all(3),
+        margin: const EdgeInsets.only(bottom: 14),
+        decoration: BoxDecoration(
+          color: pillBg,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            tabItem(isZh ? '账号登录' : translate('Login'), !isRegisterMode, () {
+              if (!isRegisterMode) return;
+              setState(() {
+                isRegisterMode = false;
+                regErrorMsg = null;
+              });
+            }),
+            tabItem(isZh ? '注册账号' : 'Register', isRegisterMode, () {
+              if (isRegisterMode) return;
+              setState(() {
+                isRegisterMode = true;
+                generalErrorMsg = null;
+              });
+              Timer(const Duration(milliseconds: 80), () {
+                if (regUserFocusNode.canRequestFocus) {
+                  regUserFocusNode.requestFocus();
+                }
+              });
+            }),
+          ],
+        ),
+      );
+    }
+
+    Widget buildRegisterForm() {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Obx(() {
+            if (registerEnabled.value != false) return const SizedBox.shrink();
+            return Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF59E0B).withOpacity(0.09),
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(
+                    color: const Color(0xFFF59E0B).withOpacity(0.3)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 1),
+                    child: Icon(Icons.info_outline_rounded,
+                        size: 16, color: Color(0xFFF59E0B)),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isZh
+                              ? '当前服务器未开启自助注册，请联系管理员创建账号，或在服务端开启 RUSTDESK_API_APP_REGISTER=true。'
+                              : 'Self-registration is disabled on this server. Contact your administrator or enable RUSTDESK_API_APP_REGISTER=true.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.4,
+                            color: isDark
+                                ? const Color(0xFFE2E8F0)
+                                : const Color(0xFF334155),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        InkWell(
+                          onTap: () async {
+                            final api = (await bind.mainGetApiServer()).trim();
+                            if (api.isNotEmpty) {
+                              launchUrl(Uri.parse('$api/_admin/'),
+                                  mode: LaunchMode.externalApplication);
+                            }
+                          },
+                          child: Text(
+                            isZh ? '打开 Web 管理后台 →' : 'Open Web Admin →',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: MyTheme.accent,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+          TextField(
+            controller: regUsername,
+            focusNode: regUserFocusNode,
+            enabled: !isInProgress,
+            textInputAction: TextInputAction.next,
+            onChanged: (_) {
+              if (regErrorMsg != null) setState(() => regErrorMsg = null);
+            },
+            onSubmitted: (_) => regEmailFocusNode.requestFocus(),
+            style: const TextStyle(fontSize: 14),
+            decoration: regFieldDeco(
+              hint: isZh ? '请输入用户名（至少 3 位）' : 'Username (min 3 chars)',
+              icon: Icons.person_outline_rounded,
+            ),
+          ).workaroundFreezeLinuxMint(),
+          const SizedBox(height: 10),
+          TextField(
+            controller: regEmail,
+            focusNode: regEmailFocusNode,
+            enabled: !isInProgress,
+            textInputAction: TextInputAction.next,
+            onChanged: (_) {
+              if (regErrorMsg != null) setState(() => regErrorMsg = null);
+            },
+            onSubmitted: (_) => regPassFocusNode.requestFocus(),
+            style: const TextStyle(fontSize: 14),
+            decoration: regFieldDeco(
+              hint: isZh ? '邮箱（选填）' : 'Email (optional)',
+              icon: Icons.mail_outline_rounded,
+            ),
+          ).workaroundFreezeLinuxMint(),
+          const SizedBox(height: 10),
+          TextField(
+            controller: regPassword,
+            focusNode: regPassFocusNode,
+            enabled: !isInProgress,
+            obscureText: regObscure1,
+            keyboardType: TextInputType.visiblePassword,
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[\x20-\x7E]')),
+            ],
+            autocorrect: false,
+            enableSuggestions: false,
+            textInputAction: TextInputAction.next,
+            onChanged: (_) {
+              if (regErrorMsg != null) setState(() => regErrorMsg = null);
+            },
+            onSubmitted: (_) => regConfirmFocusNode.requestFocus(),
+            style: const TextStyle(fontSize: 14),
+            decoration: regFieldDeco(
+              hint: isZh ? '请输入密码（至少 6 位）' : 'Password (min 6 chars)',
+              icon: Icons.lock_outline_rounded,
+              suffixIcon: IconButton(
+                splashRadius: 16,
+                icon: Icon(
+                  regObscure1
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                  size: 18,
+                  color: muted,
+                ),
+                onPressed: () => setState(() => regObscure1 = !regObscure1),
+              ),
+            ),
+          ).workaroundFreezeLinuxMint(),
+          const SizedBox(height: 10),
+          TextField(
+            controller: regConfirm,
+            focusNode: regConfirmFocusNode,
+            enabled: !isInProgress,
+            obscureText: regObscure2,
+            keyboardType: TextInputType.visiblePassword,
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[\x20-\x7E]')),
+            ],
+            autocorrect: false,
+            enableSuggestions: false,
+            textInputAction: TextInputAction.done,
+            onChanged: (_) {
+              if (regErrorMsg != null) setState(() => regErrorMsg = null);
+            },
+            onSubmitted: (_) => onRegister(),
+            style: const TextStyle(fontSize: 14),
+            decoration: regFieldDeco(
+              hint: isZh ? '请再次确认密码' : 'Confirm password',
+              icon: Icons.lock_outline_rounded,
+              suffixIcon: IconButton(
+                splashRadius: 16,
+                icon: Icon(
+                  regObscure2
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                  size: 18,
+                  color: muted,
+                ),
+                onPressed: () => setState(() => regObscure2 = !regObscure2),
+              ),
+            ),
+          ).workaroundFreezeLinuxMint(),
+          if (regErrorMsg != null && regErrorMsg!.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEF4444).withOpacity(0.08),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                    color: const Color(0xFFEF4444).withOpacity(0.28)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline_rounded,
+                      size: 16, color: Color(0xFFEF4444)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      regErrorMsg!,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: Color(0xFFEF4444),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 42,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: MyTheme.accent,
+                foregroundColor: Colors.white,
+                disabledBackgroundColor: MyTheme.accent.withOpacity(0.55),
+                disabledForegroundColor: Colors.white.withOpacity(0.85),
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              onPressed: !isInProgress ? onRegister : null,
+              child: isInProgress
+                  ? Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          isZh ? '注册中...' : 'Registering...',
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    )
+                  : Text(
+                      isZh ? '注册并登录' : 'Register & Sign In',
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+            ),
+          ),
+        ],
+      );
     }
 
     thirdAuthWidget() => Obx(() {
           final error = loginOptionsError.value;
           final inProgress = loginOptionsInProgress.value;
           if (error != null) {
+            if (!hideAccountPasswordLogin) {
+              return const SizedBox.shrink();
+            }
             return Column(
               children: [
                 const SizedBox(height: 8.0),
-                // NOT use Offstage to wrap LinearProgressIndicator
                 if (inProgress) const LinearProgressIndicator(),
                 if (!inProgress && error is! RequestException)
                   Text(
@@ -905,18 +1513,29 @@ Future<bool?> _openLoginDialog() async {
             offstage: loginOptions.isEmpty,
             child: Column(
               children: [
-                const SizedBox(
-                  height: 8.0,
-                ),
+                const SizedBox(height: 14.0),
                 if (!hideAccountPasswordLogin)
-                  Center(
-                      child: Text(
-                    translate('or'),
-                    style: TextStyle(fontSize: 16),
-                  )),
-                const SizedBox(
-                  height: 8.0,
-                ),
+                  Row(
+                    children: [
+                      const Expanded(child: Divider(height: 1)),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Text(
+                          translate('or'),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.color
+                                ?.withOpacity(0.65),
+                          ),
+                        ),
+                      ),
+                      const Expanded(child: Divider(height: 1)),
+                    ],
+                  ),
+                const SizedBox(height: 12.0),
                 LoginWidgetOP(
                   ops: loginOptions
                       .map((e) => ConfigOP(op: e['name'], icon: e['icon']))
@@ -928,7 +1547,6 @@ Future<bool?> _openLoginDialog() async {
                   cbLogin: (Map<String, dynamic> authBody) async {
                     LoginResponse? resp;
                     try {
-                      // access_token is already stored in the rust side.
                       resp =
                           gFFI.userModel.getLoginResponseFromAuthBody(authBody);
                     } catch (e) {
@@ -948,68 +1566,146 @@ Future<bool?> _openLoginDialog() async {
         });
 
     final title = Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          translate('Login'),
-        ).marginOnly(top: MyTheme.dialogPadding),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  loadIcon(22),
+                  const SizedBox(width: 10),
+                  Text(
+                    isRegisterMode
+                        ? (isZh ? '注册账号' : 'Create Account')
+                        : (isZh ? '登录账号' : translate('Login')),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                isRegisterMode
+                    ? (isZh
+                        ? '创建账号以同步并管理你的多台远程设备'
+                        : 'Create an account to sync and manage your devices')
+                    : (isZh
+                        ? '登录以同步并管理你名下的远程设备'
+                        : 'Sign in to sync and manage your devices'),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w400,
+                  color: muted,
+                ),
+              ),
+            ],
+          ),
+        ),
         MouseRegion(
+          cursor: SystemMouseCursors.click,
           onEnter: (_) => setState(() => isCloseHovered = true),
           onExit: (_) => setState(() => isCloseHovered = false),
-          child: InkWell(
-            child: Icon(
-              Icons.close,
-              size: 25,
-              // No need to handle the branch of null.
-              // Because we can ensure the color is not null when debug.
-              color: isCloseHovered
-                  ? Colors.white
-                  : Theme.of(context)
-                      .textTheme
-                      .titleLarge
-                      ?.color
-                      ?.withOpacity(0.55),
-            ),
+          child: GestureDetector(
             onTap: onDialogCancel,
-            hoverColor: Colors.red,
-            borderRadius: BorderRadius.circular(5),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: isCloseHovered
+                    ? (isDark
+                        ? Colors.white.withOpacity(0.1)
+                        : Colors.black.withOpacity(0.06))
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                Icons.close_rounded,
+                size: 18,
+                color: muted,
+              ),
+            ),
           ),
-        ).marginOnly(top: 10, right: 15),
+        ),
       ],
     );
-    final titlePadding = EdgeInsets.fromLTRB(MyTheme.dialogPadding, 0, 0, 0);
 
     return CustomAlertDialog(
       title: title,
-      titlePadding: titlePadding,
-      contentBoxConstraints: BoxConstraints(minWidth: 400),
-      content: Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          const SizedBox(
-            height: 8.0,
-          ),
-          if (!hideAccountPasswordLogin)
-            LoginWidgetUserPass(
-              username: username,
-              pass: password,
-              usernameMsg: usernameMsg,
-              passMsg: passwordMsg,
-              isInProgress: isInProgress,
-              curOP: curOP,
-              onLogin: onLogin,
-              userFocusNode: userFocusNode,
-            ),
-          thirdAuthWidget(),
-        ],
+      titlePadding: const EdgeInsets.fromLTRB(24, 22, 18, 6),
+      contentBoxConstraints:
+          const BoxConstraints(minWidth: 360, maxWidth: 390),
+      content: Padding(
+        padding: const EdgeInsets.only(top: 10, bottom: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            buildModeTabs(),
+            if (isRegisterMode && !hideAccountPasswordLogin)
+              buildRegisterForm()
+            else ...[
+              if (!hideAccountPasswordLogin)
+                LoginWidgetUserPass(
+                  username: username,
+                  pass: password,
+                  usernameMsg: usernameMsg,
+                  passMsg: passwordMsg,
+                  generalErrorMsg: generalErrorMsg,
+                  isInProgress: isInProgress,
+                  curOP: curOP,
+                  onLogin: onLogin,
+                  userFocusNode: userFocusNode,
+                  passFocusNode: passFocusNode,
+                  onUsernameChanged: () {
+                    if (usernameMsg != null || generalErrorMsg != null) {
+                      setState(() {
+                        usernameMsg = null;
+                        generalErrorMsg = null;
+                      });
+                    }
+                  },
+                  onPasswordChanged: () {
+                    if (passwordMsg != null || generalErrorMsg != null) {
+                      setState(() {
+                        passwordMsg = null;
+                        generalErrorMsg = null;
+                      });
+                    }
+                  },
+                ),
+              thirdAuthWidget(),
+            ],
+          ],
+        ),
       ),
       onCancel: onDialogCancel,
-      onSubmit: hideAccountPasswordLogin ? null : onLogin,
+      onSubmit: hideAccountPasswordLogin
+          ? null
+          : (isRegisterMode ? onRegister : onLogin),
     );
-  }).whenComplete(oidcAuth.close);
+  }).whenComplete(() async {
+    await oidcAuth.close();
+    username.dispose();
+    password.dispose();
+    regUsername.dispose();
+    regEmail.dispose();
+    regPassword.dispose();
+    regConfirm.dispose();
+    userFocusNode.dispose();
+    passFocusNode.dispose();
+    regUserFocusNode.dispose();
+    regEmailFocusNode.dispose();
+    regPassFocusNode.dispose();
+    regConfirmFocusNode.dispose();
+  });
 
-  if (res != null) {
+  if (res == true) {
     await UserModel.updateOtherModels();
   }
 
@@ -1042,11 +1738,10 @@ Future<bool?> verificationCodeDialog(
         switch (resp.type) {
           case HttpType.kAuthResTypeToken:
             if (resp.access_token != null) {
-              await bind.mainSetLocalOption(
-                  key: 'access_token', value: resp.access_token!);
-              close(true);
-              return;
-            }
+            await setApiAccessToken(resp.access_token!);
+            close(true);
+            return;
+          }
             break;
           default:
             errorText = "Failed, bad response from server";

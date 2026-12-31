@@ -7,13 +7,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/audio_input.dart';
+import 'package:flutter_hbb/common/widgets/releasehub_updater.dart';
 import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
+import 'package:flutter_hbb/common/widgets/uu_popup_menu.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/common/widgets/keyboard_shortcuts/page_body.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_keyboard_shortcuts_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
+import 'package:flutter_hbb/desktop/widgets/uu_account_and_lock.dart';
+import 'package:flutter_hbb/desktop/widgets/uu_svg_icon.dart';
 import 'package:flutter_hbb/mobile/widgets/dialog.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/printer_model.dart';
@@ -28,16 +33,15 @@ import 'package:url_launcher/url_launcher_string.dart';
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/login.dart';
 
-const double _kTabWidth = 200;
-const double _kTabHeight = 42;
-const double _kCardFixedWidth = 540;
-const double _kCardLeftMargin = 15;
+const double _kTabHeight = 36;
+const double _kCardFixedWidth = 680;
+const double _kCardLeftMargin = 20;
 const double _kContentHMargin = 15;
 const double _kContentHSubMargin = _kContentHMargin + 33;
 const double _kCheckBoxLeftMargin = 10;
 const double _kRadioLeftMargin = 10;
 const double _kListViewBottomMargin = 15;
-const double _kTitleFontSize = 20;
+const double _kTitleFontSize = 22;
 const double _kContentFontSize = 15;
 const Color _accentColor = MyTheme.accent;
 const String _kSettingPageControllerTag = 'settingPageController';
@@ -46,9 +50,8 @@ const String _kSettingPageTabKeyTag = 'settingPageTabKey';
 class _TabInfo {
   late final SettingsTabKey key;
   late final String label;
-  late final IconData unselected;
-  late final IconData selected;
-  _TabInfo(this.key, this.label, this.unselected, this.selected);
+  late final String svgIcon;
+  _TabInfo(this.key, this.label, this.svgIcon);
 }
 
 enum SettingsTabKey {
@@ -75,7 +78,6 @@ class DesktopSettingPage extends StatefulWidget {
         bind.mainGetBuildinOption(key: kOptionHideNetworkSetting) != 'Y')
       SettingsTabKey.network,
     if (!bind.isIncomingOnly()) SettingsTabKey.display,
-    if (!bind.isDisableAccount()) SettingsTabKey.account,
     if (isWindows &&
         !bind.isDisableSettings() &&
         bind.mainGetBuildinOption(key: kOptionHideRemotePrinterSetting) != 'Y')
@@ -188,32 +190,25 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
     for (final tab in DesktopSettingPage.tabKeys) {
       switch (tab) {
         case SettingsTabKey.general:
-          settingTabs.add(_TabInfo(
-              tab, 'General', Icons.settings_outlined, Icons.settings));
+          settingTabs.add(_TabInfo(tab, 'General', 'bolt'));
           break;
         case SettingsTabKey.safety:
-          settingTabs.add(_TabInfo(tab, 'Security',
-              Icons.enhanced_encryption_outlined, Icons.enhanced_encryption));
+          settingTabs.add(_TabInfo(tab, 'Security', 'shield'));
           break;
         case SettingsTabKey.network:
-          settingTabs
-              .add(_TabInfo(tab, 'Network', Icons.link_outlined, Icons.link));
+          settingTabs.add(_TabInfo(tab, 'Network', 'network'));
           break;
         case SettingsTabKey.display:
-          settingTabs.add(_TabInfo(tab, 'Display',
-              Icons.desktop_windows_outlined, Icons.desktop_windows));
+          settingTabs.add(_TabInfo(tab, 'Display', 'monitor'));
           break;
         case SettingsTabKey.account:
-          settingTabs.add(
-              _TabInfo(tab, 'Account', Icons.person_outline, Icons.person));
+          settingTabs.add(_TabInfo(tab, 'Account', 'user'));
           break;
         case SettingsTabKey.printer:
-          settingTabs
-              .add(_TabInfo(tab, 'Printer', Icons.print_outlined, Icons.print));
+          settingTabs.add(_TabInfo(tab, 'Printer', 'printer'));
           break;
         case SettingsTabKey.about:
-          settingTabs
-              .add(_TabInfo(tab, 'About', Icons.info_outline, Icons.info));
+          settingTabs.add(_TabInfo(tab, 'About', 'info'));
           break;
       }
     }
@@ -250,7 +245,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
     return children;
   }
 
-  Widget _buildBlock({required List<Widget> children}) {
+  Widget _buildBlock({required Widget child}) {
     // check both mouseMoveTime and videoConnCount
     return Obx(() {
       final videoConnBlock =
@@ -261,7 +256,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
           mask: false,
           use: canBeBlocked,
           child: preventMouseKeyBuilder(
-            child: Row(children: children),
+            child: child,
             block: videoConnBlock,
           ),
         ),
@@ -276,31 +271,47 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final pageBg = isDark ? const Color(0xFF0F1219) : Colors.white;
+    final headerBg = isDark ? const Color(0xFF0F1219) : Colors.white;
+    final borderColor =
+        isDark ? const Color(0xFF222938) : const Color(0xFFECEFF4);
+
     return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.background,
+      backgroundColor: pageBg,
       body: _buildBlock(
-        children: <Widget>[
-          SizedBox(
-            width: _kTabWidth,
-            child: Column(
-              children: [
-                _header(context),
-                Flexible(child: _listView(tabs: _settingTabs())),
-              ],
-            ),
-          ),
-          const VerticalDivider(width: 1),
-          Expanded(
-            child: Container(
-              color: Theme.of(context).scaffoldBackgroundColor,
-              child: PageView(
-                controller: controller,
-                physics: NeverScrollableScrollPhysics(),
-                children: _children(),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Container(
+              decoration: BoxDecoration(
+                color: headerBg,
+                border: Border(
+                  bottom: BorderSide(color: borderColor, width: 1),
+                ),
+              ),
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _header(context),
+                  const SizedBox(height: 12),
+                  _topTabBar(tabs: _settingTabs()),
+                ],
               ),
             ),
-          )
-        ],
+            Expanded(
+              child: Container(
+                color: pageBg,
+                child: PageView(
+                  controller: controller,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: _children(),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -309,10 +320,10 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
     final settingsText = Text(
       translate('Settings'),
       textAlign: TextAlign.left,
-      style: const TextStyle(
-        color: _accentColor,
+      style: TextStyle(
+        color: Theme.of(context).textTheme.titleLarge?.color,
         fontSize: _kTitleFontSize,
-        fontWeight: FontWeight.w400,
+        fontWeight: FontWeight.w700,
       ),
     );
     return Row(
@@ -324,41 +335,37 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
                 Navigator.pop(context);
               }
             },
-            icon: Icon(Icons.arrow_back),
-          ).marginOnly(left: 5),
-        if (isWeb)
-          SizedBox(
-            height: 62,
-            child: Align(
-              alignment: Alignment.center,
-              child: settingsText,
-            ),
-          ).marginOnly(left: 20),
-        if (!isWeb)
-          SizedBox(
-            height: 62,
-            child: settingsText,
-          ).marginOnly(left: 20, top: 10),
-        const Spacer(),
+            icon: const Icon(Icons.arrow_back),
+          ).marginOnly(right: 8),
+        settingsText,
       ],
     );
   }
 
-  Widget _listView({required List<_TabInfo> tabs}) {
-    final scrollController = ScrollController();
-    return ListView(
-      controller: scrollController,
-      children: tabs.map((tab) => _listItem(tab: tab)).toList(),
+  Widget _topTabBar({required List<_TabInfo> tabs}) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: tabs.map((tab) => _topTabItem(tab: tab)).toList(),
+      ),
     );
   }
 
-  Widget _listItem({required _TabInfo tab}) {
+  Widget _topTabItem({required _TabInfo tab}) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final inactiveColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final hoverBg = isDark
+        ? Colors.white.withOpacity(0.06)
+        : Colors.black.withOpacity(0.04);
+
     return Obx(() {
-      bool selected = tab.key == selectedTab.value;
-      return SizedBox(
-        width: _kTabWidth,
-        height: _kTabHeight,
+      final selected = tab.key == selectedTab.value;
+      return Padding(
+        padding: const EdgeInsets.only(right: 6),
         child: InkWell(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+          hoverColor: hoverBg,
           onTap: () {
             if (selectedTab.value != tab.key) {
               int index = DesktopSettingPage.tabKeys.indexOf(tab.key);
@@ -369,25 +376,37 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
             }
             selectedTab.value = tab.key;
           },
-          child: Row(children: [
-            Container(
-              width: 4,
-              height: _kTabHeight * 0.7,
-              color: selected ? _accentColor : null,
+          child: Container(
+            height: _kTabHeight,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: selected ? _accentColor : Colors.transparent,
+                  width: 2.5,
+                ),
+              ),
             ),
-            Icon(
-              selected ? tab.selected : tab.unselected,
-              color: selected ? _accentColor : null,
-              size: 20,
-            ).marginOnly(left: 13, right: 10),
-            Text(
-              translate(tab.label),
-              style: TextStyle(
-                  color: selected ? _accentColor : null,
-                  fontWeight: FontWeight.w400,
-                  fontSize: _kContentFontSize),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                UuSvgIcon(
+                  tab.svgIcon,
+                  color: selected ? _accentColor : inactiveColor,
+                  size: 15,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  translate(tab.label),
+                  style: TextStyle(
+                    color: selected ? _accentColor : inactiveColor,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    fontSize: 13.5,
+                  ),
+                ),
+              ],
             ),
-          ]),
+          ),
         ),
       );
     });
@@ -409,12 +428,161 @@ class _GeneralState extends State<_General> {
   RxBool serviceBtnEnabled = true.obs;
   final GlobalKey _minToolbarOptionKey = GlobalKey();
 
+  static const _hostChannel = MethodChannel('org.rustdesk.rustdesk/host');
+  bool _autoStart = true;
+  bool _startMinimized = true;
+  bool _preventSleep = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _autoStart = bind.getLocalFlutterOption(k: 'uu-auto-start') != 'N';
+    _startMinimized =
+        bind.getLocalFlutterOption(k: 'uu-start-minimized') != 'N';
+    _preventSleep = bind.getLocalFlutterOption(k: 'uu-prevent-sleep') != 'N';
+    if (isWindows) {
+      _hostChannel.invokeMethod<bool>('getAutoStart').then((val) {
+        if (!mounted || val == null) return;
+        if (bind.getLocalFlutterOption(k: 'uu-auto-start').isNotEmpty) {
+          setState(() => _autoStart = val);
+        }
+      }).catchError((_) {});
+    }
+  }
+
+  Future<void> _setAutoStart(bool value) async {
+    setState(() => _autoStart = value);
+    await bind.setLocalFlutterOption(k: 'uu-auto-start', v: value ? 'Y' : 'N');
+    if (isWindows) {
+      try {
+        await _hostChannel.invokeMethod('setAutoStart', {
+          'enable': value,
+          'minimized': _startMinimized,
+        });
+      } catch (e) {
+        debugPrint('setAutoStart failed: $e');
+      }
+    }
+  }
+
+  Future<void> _setStartMinimized(bool value) async {
+    setState(() => _startMinimized = value);
+    await bind.setLocalFlutterOption(
+        k: 'uu-start-minimized', v: value ? 'Y' : 'N');
+    if (isWindows && _autoStart) {
+      try {
+        await _hostChannel.invokeMethod('setAutoStart', {
+          'enable': true,
+          'minimized': value,
+        });
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _setPreventSleep(bool value) async {
+    setState(() => _preventSleep = value);
+    await bind.setLocalFlutterOption(
+        k: 'uu-prevent-sleep', v: value ? 'Y' : 'N');
+    if (isWindows) {
+      try {
+        await _hostChannel.invokeMethod('setPreventSleep', {'enable': value});
+      } catch (e) {
+        debugPrint('setPreventSleep failed: $e');
+      }
+    }
+  }
+
+  Widget _systemPowerCard(BuildContext context) {
+    final isZh = (Localizations.maybeLocaleOf(context)?.languageCode ?? '')
+            .toLowerCase()
+            .startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').toLowerCase().startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').isEmpty;
+    final subColor =
+        Theme.of(context).textTheme.bodySmall?.color?.withOpacity(0.65);
+
+    Widget switchRow({
+      required String title,
+      required String subtitle,
+      required bool value,
+      required ValueChanged<bool> onChanged,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.only(left: _kContentHMargin, top: 6, bottom: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 12, color: subColor),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Switch(
+              value: value,
+              activeColor: Colors.white,
+              activeTrackColor: _accentColor,
+              onChanged: onChanged,
+            ),
+          ],
+        ),
+      );
+    }
+
+    return _Card(
+      title: isZh ? '启动与电源' : 'Startup & Power',
+      children: [
+        if (isWindows)
+          switchRow(
+            title: isZh ? '开机自动启动' : 'Launch at system startup',
+            subtitle: isZh
+                ? '系统登录后自动启动客户端，便于随时远程连接'
+                : 'Start automatically when signing in to Windows',
+            value: _autoStart,
+            onChanged: _setAutoStart,
+          ),
+        if (isWindows)
+          switchRow(
+            title: isZh ? '启动时最小化到系统托盘' : 'Start minimized to tray',
+            subtitle: isZh
+                ? '程序启动后自动隐藏主窗口并静默驻留托盘'
+                : 'Hide the main window into the system tray on startup',
+            value: _startMinimized,
+            onChanged: _setStartMinimized,
+          ),
+        if (isWindows)
+          switchRow(
+            title: isZh ? '防止电脑休眠' : 'Prevent computer sleep',
+            subtitle: isZh
+                ? '客户端运行时阻止系统进入休眠（允许关闭显示器）'
+                : 'Keep system awake for remote access while allowing screen off',
+            value: _preventSleep,
+            onChanged: _setPreventSleep,
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scrollController = ScrollController();
     return ListView(
       controller: scrollController,
       children: [
+        if (isWindows) _systemPowerCard(context),
         if (!isWeb) service(),
         theme(),
         _Card(title: 'Language', children: [language()]),
@@ -494,31 +662,8 @@ class _GeneralState extends State<_General> {
   }
 
   Widget service() {
-    if (bind.isOutgoingOnly()) {
-      return const Offstage();
-    }
-
-    final hideStopService =
-        bind.mainGetBuildinOption(key: kOptionHideStopService) == 'Y';
-
-    return Obx(() {
-      if (hideStopService && !serviceStop.value) {
-        return const Offstage();
-      }
-
-      return _Card(title: 'Service', children: [
-        _Button(serviceStop.value ? 'Start' : 'Stop', () {
-          () async {
-            serviceBtnEnabled.value = false;
-            await start_service(serviceStop.value);
-            // enable the button after 1 second
-            Future.delayed(const Duration(seconds: 1), () {
-              serviceBtnEnabled.value = true;
-            });
-          }();
-        }, enabled: serviceBtnEnabled.value)
-      ]);
-    });
+    // Controlled via the "允许他人远程协助" switch on the Remote Assistance page.
+    return const Offstage();
   }
 
   Widget other() {
@@ -1028,8 +1173,95 @@ class _Safety extends StatefulWidget {
 class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
   @override
   bool get wantKeepAlive => true;
-  bool locked = bind.mainIsInstalled();
+  bool locked = false;
   final scrollController = ScrollController();
+
+  Widget _clientLockCard(BuildContext context) {
+    ClientLockController.ensureInit();
+    final isZh = (Localizations.maybeLocaleOf(context)?.languageCode ?? '')
+            .toLowerCase()
+            .startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').toLowerCase().startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').isEmpty;
+    final subColor =
+        Theme.of(context).textTheme.bodySmall?.color?.withOpacity(0.65);
+
+    return Obx(() {
+      final hasPwd = ClientLockController.hasPassword.value;
+      return _Card(
+        title: isZh ? '客户端安全锁定' : 'Client Security Lock',
+        children: [
+          Padding(
+            padding:
+                const EdgeInsets.only(left: _kContentHMargin, top: 4, bottom: 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        hasPwd
+                            ? (isZh ? '已设置锁定密码' : 'Lock password configured')
+                            : (isZh ? '未设置锁定密码' : 'Lock password not set'),
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        isZh
+                            ? '锁定客户端后需输入固定密码解锁，防止他人修改设置，不影响远控连接'
+                            : 'Require a password to unlock the client UI without stopping remote access',
+                        style: TextStyle(fontSize: 12, color: subColor),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  onPressed: () => showSetClientLockPasswordDialog(
+                    context,
+                    lockAfterSave: false,
+                  ),
+                  child: Text(
+                    hasPwd
+                        ? (isZh ? '修改密码' : 'Change')
+                        : (isZh ? '设置密码' : 'Set Password'),
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+                if (hasPwd) ...[
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _accentColor,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    onPressed: () => ClientLockController.lock(),
+                    child: Text(
+                      isZh ? '立即锁定' : 'Lock Now',
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      );
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1038,21 +1270,13 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
         controller: scrollController,
         child: Column(
           children: [
-            _lock(locked, 'Unlock Security Settings', () {
-              locked = false;
-              setState(() => {});
-            }),
-            preventMouseKeyBuilder(
-              block: locked,
-              child: Column(children: [
-                permissions(context),
-                password(context),
-                _Card(title: '2FA', children: [tfa()]),
-                if (!isChangeIdDisabled())
-                  _Card(title: 'ID', children: [changeId()]),
-                more(context),
-              ]),
-            ),
+            _clientLockCard(context),
+            permissions(context),
+            password(context),
+            _Card(title: '2FA', children: [tfa()]),
+            if (!isChangeIdDisabled())
+              _Card(title: 'ID', children: [changeId()]),
+            more(context),
           ],
         )).marginOnly(bottom: _kListViewBottomMargin);
   }
@@ -1816,7 +2040,7 @@ class _Network extends StatefulWidget {
 class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
   @override
   bool get wantKeepAlive => true;
-  bool locked = !isWeb && bind.mainIsInstalled();
+  bool locked = false;
 
   final scrollController = ScrollController();
 
@@ -1824,16 +2048,7 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
   Widget build(BuildContext context) {
     super.build(context);
     return ListView(controller: scrollController, children: [
-      _lock(locked, 'Unlock Network Settings', () {
-        locked = false;
-        setState(() => {});
-      }),
-      preventMouseKeyBuilder(
-        block: locked,
-        child: Column(children: [
-          network(context),
-        ]),
-      ),
+      network(context),
     ]).marginOnly(bottom: _kListViewBottomMargin);
   }
 
@@ -1859,35 +2074,35 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
       String tooltipMessage = '',
     }) {
       final titleWidget = showTooltip
-          ? Row(
-              children: [
-                Tooltip(
-                  waitDuration: Duration(milliseconds: 1000),
-                  message: translate(tooltipMessage),
-                  child: Row(
-                    children: [
-                      Text(
-                        translate(title),
-                        style: TextStyle(fontSize: _kContentFontSize),
-                      ),
-                      SizedBox(width: 5),
-                      Icon(
-                        Icons.help_outline,
-                        size: 14,
-                        color: Theme.of(context)
-                            .textTheme
-                            .titleLarge
-                            ?.color
-                            ?.withOpacity(0.7),
-                      ),
-                    ],
+          ? Tooltip(
+              waitDuration: const Duration(milliseconds: 1000),
+              message: translate(tooltipMessage),
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      translate(title),
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: _kContentFontSize),
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 5),
+                  Icon(
+                    Icons.help_outline,
+                    size: 14,
+                    color: Theme.of(context)
+                        .textTheme
+                        .titleLarge
+                        ?.color
+                        ?.withOpacity(0.7),
+                  ),
+                ],
+              ),
             )
           : Text(
               translate(title),
-              style: TextStyle(fontSize: _kContentFontSize),
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: _kContentFontSize),
             );
 
       return ListTile(
@@ -1937,6 +2152,43 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
                 listTile(
                   icon: Icons.dns_outlined,
                   title: 'ID/Relay Server',
+                  trailing: Builder(builder: (ctx) {
+                    if (!isCustomServerConfigActive()) {
+                      return const SizedBox.shrink();
+                    }
+                    final isDark = Theme.of(ctx).brightness == Brightness.dark;
+                    final isZh =
+                        (Localizations.maybeLocaleOf(ctx)?.languageCode ?? '')
+                                .toLowerCase()
+                                .startsWith('zh') ||
+                            bind
+                                .mainGetLocalOption(key: 'lang')
+                                .toLowerCase()
+                                .startsWith('zh') ||
+                            bind.mainGetLocalOption(key: 'lang').isEmpty;
+                    final bg = isDark
+                        ? const Color(0xFFF59E0B).withOpacity(0.18)
+                        : const Color(0xFFFEF3C7);
+                    final fg = isDark
+                        ? const Color(0xFFFBBF24)
+                        : const Color(0xFFB45309);
+                    return Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: bg,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        isZh ? '自定义' : 'Custom',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: fg,
+                        ),
+                      ),
+                    );
+                  }),
                   onTap: () => showServerSettings(gFFI.dialogManager, setState),
                 ),
               if (!hideProxy && !hideServer) divider,
@@ -2616,99 +2868,356 @@ class _About extends StatefulWidget {
 }
 
 class _AboutState extends State<_About> {
+  bool _checkingUpdate = false;
+
+  Future<Map<String, String>> _loadAboutInfo() async {
+    String syncedVersion = '';
+    try {
+      final pkg = await PackageInfo.fromPlatform();
+      if (pkg.version.trim().isNotEmpty) {
+        syncedVersion = pkg.version.trim();
+      }
+    } catch (_) {}
+    if (syncedVersion.isEmpty) {
+      syncedVersion = await bind.mainGetVersion();
+    }
+    final license = await bind.mainGetLicense();
+    final buildDate = await bind.mainGetBuildDate();
+    final fingerprint = await bind.mainGetFingerprint();
+    final myId = await bind.mainGetMyId();
+    return {
+      'license': license,
+      'version': syncedVersion,
+      'buildDate': buildDate,
+      'fingerprint': fingerprint,
+      'myId': myId,
+    };
+  }
+
+  Future<void> _onCheckUpdate(BuildContext context, bool isZh) async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+    showVantToast(
+      isZh ? '正在检查更新...' : 'Checking for updates...',
+      loading: true,
+      timeout: null,
+    );
+    try {
+      final info = await ReleaseHubUpdater.checkUpdate(force: true);
+      if (!mounted) return;
+      if (info == null) {
+        showVantToast(
+          isZh ? '当前已是最新版本' : 'Already up to date',
+          icon: Icons.check_circle_outline_rounded,
+        );
+      } else {
+        dismissVantToast();
+        await showUuUpdateDialog(context, info);
+      }
+    } catch (_) {
+      dismissVantToast();
+    } finally {
+      if (mounted) {
+        setState(() => _checkingUpdate = false);
+      }
+    }
+  }
+
+  Widget _infoRow({
+    required BuildContext context,
+    required String label,
+    required String value,
+    bool copyable = false,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final labelColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final valueColor =
+        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF1E293B);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 11),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          SizedBox(
+            width: 96,
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 13.5, color: labelColor),
+            ),
+          ),
+          Expanded(
+            child: SelectionArea(
+              child: Text(
+                value,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  color: valueColor,
+                ),
+              ),
+            ),
+          ),
+          if (copyable && value.isNotEmpty)
+            Tooltip(
+              message: translate('Copy'),
+              child: UuHoverBox(
+                borderRadius: 6,
+                padding: const EdgeInsets.all(6),
+                onTap: () {
+                  Clipboard.setData(ClipboardData(text: value));
+                  showToast(translate('Copied'));
+                },
+                child: UuSvgIcon(
+                  'copy',
+                  size: 15,
+                  color: labelColor,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return futureBuilder(future: () async {
-      final license = await bind.mainGetLicense();
-      final version = await bind.mainGetVersion();
-      final buildDate = await bind.mainGetBuildDate();
-      final fingerprint = await bind.mainGetFingerprint();
-      final myId = await bind.mainGetMyId();
-      return {
-        'license': license,
-        'version': version,
-        'buildDate': buildDate,
-        'fingerprint': fingerprint,
-        'myId': myId
-      };
-    }(), hasData: (data) {
-      final license = data['license'].toString();
-      final version = data['version'].toString();
-      final buildDate = data['buildDate'].toString();
-      final fingerprint = data['fingerprint'].toString();
-      final myId = data['myId'].toString();
-      const linkStyle = TextStyle(decoration: TextDecoration.underline);
-      final scrollController = ScrollController();
-      return SingleChildScrollView(
-        controller: scrollController,
-        child: _Card(title: translate('About RustDesk'), children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(
-                height: 8.0,
-              ),
-              SelectionArea(
-                  child: Text('${translate('Version')}: $version')
-                      .marginSymmetric(vertical: 4.0)),
-              SelectionArea(
-                  child: Text('${translate('Build Date')}: $buildDate')
-                      .marginSymmetric(vertical: 4.0)),
-              if (!isWeb)
-                SelectionArea(
-                    child: Text('${translate('Fingerprint')}: $fingerprint')
-                        .marginSymmetric(vertical: 4.0)),
-              SelectionArea(
-                  child: Text('${translate('ID')}: $myId')
-                      .marginSymmetric(vertical: 4.0)),
-              InkWell(
-                  onTap: () {
-                    launchUrlString('https://rustdesk.com/privacy.html');
-                  },
-                  child: Text(
-                    translate('Privacy Statement'),
-                    style: linkStyle,
-                  ).marginSymmetric(vertical: 4.0)),
-              InkWell(
-                  onTap: () {
-                    launchUrlString('https://rustdesk.com');
-                  },
-                  child: Text(
-                    translate('Website'),
-                    style: linkStyle,
-                  ).marginSymmetric(vertical: 4.0)),
-              Container(
-                decoration: const BoxDecoration(color: Color(0xFF2c8cff)),
-                padding:
-                    const EdgeInsets.symmetric(vertical: 24, horizontal: 8),
-                child: SelectionArea(
-                    child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Copyright © ${DateTime.now().toString().substring(0, 4)} Purslane Tech Pte. Ltd.\n$license',
-                            style: const TextStyle(color: Colors.white),
-                          ),
-                          Text(
-                            translate('Slogan_tip'),
-                            style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white),
-                          )
-                        ],
-                      ),
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isZh = (Localizations.maybeLocaleOf(context)?.languageCode ?? '')
+            .toLowerCase()
+            .startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').toLowerCase().startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').isEmpty;
+    final cardBg = isDark ? const Color(0xFF171C27) : Colors.white;
+    final borderColor =
+        isDark ? const Color(0xFF252D3D) : const Color(0xFFE8EDF4);
+    final dividerColor =
+        isDark ? const Color(0xFF222938) : const Color(0xFFECEFF4);
+    final textPrimary =
+        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF1E293B);
+    final textSecondary =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    return futureBuilder(
+      future: _loadAboutInfo(),
+      hasData: (data) {
+        final map = data as Map<String, String>;
+        final license = map['license'] ?? '';
+        final version = map['version'] ?? '';
+        final buildDate = map['buildDate'] ?? '';
+        final fingerprint = map['fingerprint'] ?? '';
+        final myId = map['myId'] ?? '';
+        final appName = bind.mainGetAppNameSync();
+
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 28),
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: _kCardFixedWidth),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(22),
+                    decoration: BoxDecoration(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: borderColor),
                     ),
-                  ],
-                )),
-              ).marginSymmetric(vertical: 4.0)
-            ],
-          ).marginOnly(left: _kContentHMargin)
-        ]),
-      );
-    });
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            color: _accentColor.withOpacity(0.08),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          alignment: Alignment.center,
+                          child: loadIcon(36),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(
+                                    appName,
+                                    style: TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w700,
+                                      color: textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 9, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: _accentColor.withOpacity(0.12),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      'v$version',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: _accentColor,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                translate('Slogan_tip'),
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _accentColor,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                          ),
+                          onPressed: _checkingUpdate
+                              ? null
+                              : () => _onCheckUpdate(context, isZh),
+                          icon: _checkingUpdate
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const UuSvgIcon('download',
+                                  size: 15, color: Colors.white),
+                          label: Text(
+                            isZh ? '检查更新' : 'Check for Updates',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: borderColor),
+                    ),
+                    child: Column(
+                      children: [
+                        _infoRow(
+                          context: context,
+                          label: translate('Version'),
+                          value: 'v$version',
+                          copyable: true,
+                        ),
+                        Container(height: 1, color: dividerColor),
+                        _infoRow(
+                          context: context,
+                          label: translate('Build Date'),
+                          value: buildDate,
+                        ),
+                        Container(height: 1, color: dividerColor),
+                        _infoRow(
+                          context: context,
+                          label: translate('ID'),
+                          value: myId,
+                          copyable: true,
+                        ),
+                        if (!isWeb && fingerprint.isNotEmpty) ...[
+                          Container(height: 1, color: dividerColor),
+                          _infoRow(
+                            context: context,
+                            label: translate('Fingerprint'),
+                            value: fingerprint,
+                            copyable: true,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Copyright © ${DateTime.now().year} Purslane Tech Pte. Ltd. $license',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: textSecondary,
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () => launchUrlString('https://rustdesk.com'),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 4),
+                            child: Text(
+                              translate('Website'),
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: _accentColor,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () => launchUrlString(
+                              'https://rustdesk.com/privacy.html'),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 4),
+                            child: Text(
+                              translate('Privacy Statement'),
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: _accentColor,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -2721,36 +3230,49 @@ Widget _Card(
     {required String title,
     required List<Widget> children,
     List<Widget>? title_suffix}) {
-  return Row(
-    children: [
-      Flexible(
-        child: SizedBox(
-          width: _kCardFixedWidth,
-          child: Card(
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                        child: Text(
-                      translate(title),
-                      textAlign: TextAlign.start,
-                      style: const TextStyle(
-                        fontSize: _kTitleFontSize,
-                      ),
-                    )),
-                    ...?title_suffix
-                  ],
-                ).marginOnly(left: _kContentHMargin, top: 10, bottom: 10),
-                ...children
-                    .map((e) => e.marginOnly(top: 4, right: _kContentHMargin)),
-              ],
-            ).marginOnly(bottom: 10),
-          ).marginOnly(left: _kCardLeftMargin, top: 15),
+  return Builder(builder: (context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardBg = isDark ? const Color(0xFF171C27) : Colors.white;
+    final borderColor =
+        isDark ? const Color(0xFF252D3D) : const Color(0xFFE8EDF4);
+    return Row(
+      children: [
+        Flexible(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: _kCardFixedWidth),
+            child: Container(
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: cardBg,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: borderColor, width: 1),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                          child: Text(
+                        translate(title),
+                        textAlign: TextAlign.start,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      )),
+                      ...?title_suffix
+                    ],
+                  ).marginOnly(left: _kContentHMargin, top: 14, bottom: 8),
+                  ...children
+                      .map((e) => e.marginOnly(top: 4, right: _kContentHMargin)),
+                ],
+              ).marginOnly(bottom: 12),
+            ).marginOnly(left: 24, right: 24, top: 14),
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  });
 }
 
 // ignore: non_constant_identifier_names
@@ -3170,7 +3692,13 @@ _LabeledTextField(
             controller: controller,
             enabled: enabled,
             obscureText: secure,
+            keyboardType:
+                secure ? TextInputType.visiblePassword : TextInputType.text,
+            inputFormatters: secure
+                ? [FilteringTextInputFormatter.allow(RegExp(r'[\x20-\x7E]'))]
+                : null,
             autocorrect: false,
+            enableSuggestions: !secure,
             decoration: InputDecoration(
               errorText: errorText.isNotEmpty ? errorText : null,
             ),
@@ -3423,6 +3951,13 @@ void changeSocks5Proxy() async {
                 Expanded(
                   child: Obx(() => TextField(
                         obscureText: obscure.value,
+                        keyboardType: TextInputType.visiblePassword,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(
+                              RegExp(r'[\x20-\x7E]')),
+                        ],
+                        autocorrect: false,
+                        enableSuggestions: false,
                         decoration: InputDecoration(
                             labelText: isMobile ? translate('Password') : null,
                             suffixIcon: IconButton(

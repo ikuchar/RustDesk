@@ -605,7 +605,7 @@ class AbModel {
     try {
       var ab_entries = _serializeCache();
       Map<String, dynamic> m = <String, dynamic>{
-        "access_token": bind.mainGetLocalOption(key: 'access_token'),
+        "access_token": getApiAccessToken(),
         "ab_entries": ab_entries,
       };
       bind.mainSaveAb(json: jsonEncode(m));
@@ -642,7 +642,7 @@ class AbModel {
     try {
       if (_cacheLoadOnceFlag || currentAbLoading.value) return;
       _cacheLoadOnceFlag = true;
-      final access_token = bind.mainGetLocalOption(key: 'access_token');
+      final access_token = getApiAccessToken();
       if (access_token.isEmpty) return;
       final cache = await bind.mainLoadAb();
       if (currentAbLoading.value) return;

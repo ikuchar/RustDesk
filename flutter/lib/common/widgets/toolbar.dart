@@ -630,8 +630,7 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
       TTextMenu(
           child: Text(translate('Note')),
           onPressed: () async {
-            bool isLogin =
-                bind.mainGetLocalOption(key: 'access_token').isNotEmpty;
+            bool isLogin = getApiAccessToken().isNotEmpty;
             if (!isLogin) {
               final res = await loginDialog();
               if (res != true) return;

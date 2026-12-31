@@ -4,10 +4,12 @@ import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/main.dart';
 import 'package:flutter_hbb/models/input_model.dart';
+import 'package:get/get.dart';
 
 /// must keep the order
 // ignore: constant_identifier_names
@@ -65,6 +67,56 @@ class RustDeskMultiWindowManager {
   final List<int> _viewCameraWindows = List.empty(growable: true);
   final List<int> _portForwardWindows = List.empty(growable: true);
   final List<int> _terminalWindows = List.empty(growable: true);
+  final Map<int, Set<String>> _remoteWindowPeerIds = {};
+  final RxSet<String> activeRemotePeerIds = <String>{}.obs;
+
+  bool isControllingPeer(String peerId) {
+    final normalized = trimID(peerId);
+    return normalized.isNotEmpty && activeRemotePeerIds.contains(normalized);
+  }
+
+  void _rebuildActiveRemotePeerIds() {
+    final merged = <String>{};
+    for (final entry in _remoteWindowPeerIds.entries) {
+      if (_activeWindows.contains(entry.key) ||
+          _remoteDesktopWindows.contains(entry.key)) {
+        merged.addAll(entry.value);
+      }
+    }
+    activeRemotePeerIds.assignAll(merged);
+  }
+
+  void updateRemoteWindowPeerIds(int windowId, List<String> peerIds) {
+    final normalized =
+        peerIds.map(trimID).where((id) => id.isNotEmpty).toSet();
+    if (normalized.isEmpty) {
+      _remoteWindowPeerIds.remove(windowId);
+    } else {
+      _remoteWindowPeerIds[windowId] = normalized;
+    }
+    _rebuildActiveRemotePeerIds();
+  }
+
+  Future<bool> closeRemoteSession(String peerId) async {
+    final target = trimID(peerId);
+    if (target.isEmpty) return false;
+    var closed = false;
+    for (final windowId in List<int>.from(_remoteDesktopWindows)) {
+      if (!_activeWindows.contains(windowId)) continue;
+      try {
+        final res = await DesktopMultiWindow.invokeMethod(
+            windowId, kWindowEventCloseSession, target);
+        if (res == true) {
+          closed = true;
+          _remoteWindowPeerIds[windowId]?.remove(target);
+        }
+      } catch (e) {
+        debugPrint('Failed to close remote session $target in window $windowId: $e');
+      }
+    }
+    _rebuildActiveRemotePeerIds();
+    return closed;
+  }
 
   moveTabToNewWindow(int windowId, String peerId, String sessionId,
       WindowType windowType) async {
@@ -443,6 +495,8 @@ class RustDeskMultiWindowManager {
         return;
       case WindowType.RemoteDesktop:
         _remoteDesktopWindows.clear();
+        _remoteWindowPeerIds.clear();
+        activeRemotePeerIds.clear();
         break;
       case WindowType.FileTransfer:
         _fileTransferWindows.clear();
@@ -548,6 +602,9 @@ class RustDeskMultiWindowManager {
     _activeWindows.remove(windowId);
     if (windowId != kMainWindowId) {
       _inactiveWindows.add(windowId);
+    }
+    if (_remoteWindowPeerIds.remove(windowId) != null) {
+      _rebuildActiveRemotePeerIds();
     }
     await _notifyActiveWindow();
   }

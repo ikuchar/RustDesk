@@ -3860,7 +3860,7 @@ impl LoginConfigHandler {
             Default::default()
         };
         let mut lr = LoginRequest {
-            username: pure_id,
+            username: pure_id.clone(),
             password: password.into(),
             my_id,
             my_name: display_name,
@@ -3871,8 +3871,15 @@ impl LoginConfigHandler {
             os_login,
             hwid,
             avatar,
+            my_hostname: crate::hostname(),
             ..Default::default()
         };
+        if !self.skips_saved_password() && is_same_account_peer(&pure_id) {
+            let token = LocalConfig::get_option("access_token");
+            if !token.is_empty() {
+                lr.account_token = token;
+            }
+        }
         if self.skips_saved_password() {
             lr.password.clear();
         }
@@ -4765,9 +4772,10 @@ pub async fn handle_hash(
         return true;
     }
 
+    let is_same_account = !request_approval && is_same_account_peer(&lc.read().unwrap().id);
     let password = if password.is_empty() {
         // login without password, the remote side can click accept
-        if !request_approval {
+        if !request_approval && !is_same_account {
             interface.msgbox("input-password", "Password Required", "", "");
         }
         Vec::new()
@@ -4802,6 +4810,30 @@ pub async fn handle_hash(
     }
     lc.write().unwrap().hash = hash;
     true
+}
+
+#[inline]
+fn is_same_account_peer(peer_id: &str) -> bool {
+    let target = peer_id.trim();
+    if target.is_empty() {
+        return false;
+    }
+    let access_token = LocalConfig::get_option("access_token");
+    if access_token.is_empty() {
+        return false;
+    }
+    let cached_ids = LocalConfig::get_option("uu-account-peer-ids");
+    if cached_ids.split(',').any(|id| id.trim() == target) {
+        return true;
+    }
+    let ab = config::Ab::load();
+    if access_token == ab.access_token {
+        return ab
+            .ab_entries
+            .iter()
+            .any(|a| a.peers.iter().any(|p| p.id.trim() == target));
+    }
+    false
 }
 
 #[inline]

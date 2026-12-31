@@ -30,6 +30,7 @@ import 'package:window_size/window_size.dart' as window_size;
 
 import '../consts.dart';
 import 'common/widgets/overlay.dart';
+import 'common/widgets/uu_popup_menu.dart';
 import 'mobile/pages/file_manager_page.dart';
 import 'mobile/pages/remote_page.dart';
 import 'mobile/pages/view_camera_page.dart';
@@ -455,12 +456,13 @@ class MyTheme {
         primary: Colors.blue, secondary: accent, background: grayBg),
     popupMenuTheme: PopupMenuThemeData(
         color: Colors.white,
+        elevation: 10,
         shape: RoundedRectangleBorder(
           side: BorderSide(
               color: (isDesktop || isWebDesktop)
-                  ? Color(0xFFECECEC)
+                  ? const Color(0xFFE2E8F0)
                   : Colors.transparent),
-          borderRadius: BorderRadius.all(Radius.circular(8.0)),
+          borderRadius: const BorderRadius.all(Radius.circular(12.0)),
         )),
   ).copyWith(
     extensions: <ThemeExtension<dynamic>>[
@@ -565,10 +567,12 @@ class MyTheme {
       background: Color(0xFF24252B),
     ),
     popupMenuTheme: PopupMenuThemeData(
+        color: const Color(0xFF1A202C),
+        elevation: 10,
         shape: RoundedRectangleBorder(
-      side: BorderSide(color: Colors.white24),
-      borderRadius: BorderRadius.all(Radius.circular(8.0)),
-    )),
+          side: const BorderSide(color: Color(0xFF2D3748)),
+          borderRadius: const BorderRadius.all(Radius.circular(12.0)),
+        )),
   ).copyWith(
     extensions: <ThemeExtension<dynamic>>[
       ColorThemeExtension.dark,
@@ -1020,38 +1024,40 @@ makeMobileActionsOverlayEntry(VoidCallback? onHide, {FFI? ffi}) {
   });
 }
 
+IconData _inferToastIcon(String text) {
+  final lower = text.toLowerCase();
+  if (lower.contains('failed') ||
+      lower.contains('error') ||
+      lower.contains('invalid') ||
+      lower.contains('empty') ||
+      text.contains('失败') ||
+      text.contains('错误') ||
+      text.contains('无效') ||
+      text.contains('为空')) {
+    return Icons.error_outline_rounded;
+  }
+  if (lower.contains('success') ||
+      lower.contains('copied') ||
+      lower.contains('saved') ||
+      text.contains('成功') ||
+      text.contains('已复制') ||
+      text.contains('已更新') ||
+      text.contains('已删除') ||
+      text.contains('已保存')) {
+    return Icons.check_circle_outline_rounded;
+  }
+  return Icons.info_outline_rounded;
+}
+
 void showToast(String text,
-    {Duration timeout = const Duration(seconds: 3),
-    Alignment alignment = const Alignment(0.0, 0.8)}) {
-  final overlayState = globalKey.currentState?.overlay;
-  if (overlayState == null) return;
-  final entry = OverlayEntry(builder: (context) {
-    return IgnorePointer(
-        child: Align(
-            alignment: alignment,
-            child: Container(
-              decoration: BoxDecoration(
-                color: MyTheme.color(context).toastBg,
-                borderRadius: const BorderRadius.all(
-                  Radius.circular(20),
-                ),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 5),
-              child: Text(
-                text,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    decoration: TextDecoration.none,
-                    fontWeight: FontWeight.w300,
-                    fontSize: 18,
-                    color: MyTheme.color(context).toastText),
-              ),
-            )));
-  });
-  overlayState.insert(entry);
-  Future.delayed(timeout, () {
-    entry.remove();
-  });
+    {Duration timeout = const Duration(milliseconds: 2200),
+    Alignment alignment = const Alignment(0.0, 0.8),
+    IconData? icon}) {
+  showVantToast(
+    text,
+    icon: icon ?? _inferToastIcon(text),
+    timeout: timeout,
+  );
 }
 
 // TODO
@@ -1311,42 +1317,53 @@ void msgBox(SessionID sessionId, String type, String title, String text,
   );
 }
 
-Color? _msgboxColor(String type) {
+Color _msgboxColor(String type, {bool isPeerClosed = false}) {
+  if (isPeerClosed) {
+    return const Color(0xFFF59E0B);
+  }
   if (type == "input-password" || type == "custom-os-password") {
-    return Color(0xFFAD448E);
+    return const Color(0xFF8B5CF6);
   }
   if (type.contains("success")) {
-    return Color(0xFF32bea6);
+    return const Color(0xFF10B981);
   }
   if (type.contains("error") || type == "re-input-password") {
-    return Color(0xFFE04F5F);
+    return const Color(0xFFEF4444);
   }
-  return Color(0xFF2C8CFF);
+  return const Color(0xFF2563EB);
 }
 
-Widget msgboxIcon(String type) {
+Widget msgboxIcon(String type, {bool isPeerClosed = false}) {
   IconData? iconData;
-  if (type.contains("error") || type == "re-input-password") {
-    iconData = Icons.cancel;
-  }
-  if (type.contains("success")) {
-    iconData = Icons.check_circle;
-  }
-  if (type == "wait-uac" || type == "wait-remote-accept-nook") {
-    iconData = Icons.hourglass_top;
-  }
-  if (type == 'on-uac' || type == 'on-foreground-elevated') {
-    iconData = Icons.admin_panel_settings;
-  }
-  if (type.contains('info')) {
-    iconData = Icons.info;
+  if (isPeerClosed) {
+    iconData = Icons.link_off_rounded;
+  } else if (type.contains("error") || type == "re-input-password") {
+    iconData = Icons.error_outline_rounded;
+  } else if (type.contains("success")) {
+    iconData = Icons.check_circle_outline_rounded;
+  } else if (type == "wait-uac" || type == "wait-remote-accept-nook") {
+    iconData = Icons.hourglass_top_rounded;
+  } else if (type == 'on-uac' || type == 'on-foreground-elevated') {
+    iconData = Icons.admin_panel_settings_outlined;
+  } else if (type.contains('info')) {
+    iconData = Icons.info_outline_rounded;
   }
   if (iconData != null) {
-    return Icon(iconData, size: 50, color: _msgboxColor(type))
-        .marginOnly(right: 16);
+    final color = _msgboxColor(type, isPeerClosed: isPeerClosed);
+    return Container(
+      width: 42,
+      height: 42,
+      margin: const EdgeInsets.only(right: 14),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      alignment: Alignment.center,
+      child: Icon(iconData, size: 22, color: color),
+    );
   }
 
-  return Offstage();
+  return const Offstage();
 }
 
 // title should be null
@@ -1371,23 +1388,54 @@ Widget msgboxContent(String type, String title, String text) {
     return text;
   }
 
-  return Row(
-    children: [
-      msgboxIcon(type),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              translate(title),
-              style: TextStyle(fontSize: 21),
-            ).marginOnly(bottom: 10),
-            createDialogContent(translateText(text)),
-          ],
+  final lowerText = text.toLowerCase();
+  final isPeerClosed = lowerText.contains('closed manually by the peer') ||
+      lowerText.contains('disconnected by peer') ||
+      text.contains('被控端') && text.contains('关闭');
+  final lang = bind.mainGetLocalOption(key: 'lang').toLowerCase();
+  final isZh = lang.isEmpty || lang.startsWith('zh');
+
+  final displayTitle = isPeerClosed
+      ? (isZh ? '远程连接已断开' : 'Session Disconnected')
+      : translate(title);
+  final displayBody = isPeerClosed
+      ? (isZh
+          ? '对方已主动结束本次远程控制会话'
+          : 'The remote peer has ended this session.')
+      : translateText(text);
+
+  return Padding(
+    padding: const EdgeInsets.only(top: 4, bottom: 10),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        msgboxIcon(type, isPeerClosed: isPeerClosed),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                displayTitle,
+                style: const TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ).marginOnly(bottom: 6),
+              DefaultTextStyle.merge(
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  height: 1.45,
+                  color: Color(0xFF64748B),
+                ),
+                child: createDialogContent(displayBody),
+              ),
+            ],
+          ),
         ),
-      ),
-    ],
-  ).marginOnly(bottom: 12);
+      ],
+    ),
+  );
 }
 
 void msgBoxCommon(OverlayDialogManager dialogManager, String title,
@@ -2112,35 +2160,28 @@ Future<bool> restoreWindowPosition(WindowType type,
               ignoreDevicePixelRatio: _ignoreDevicePixelRatio);
         }
       }
-      if (lpos.isMaximized == true) {
+      final storeSize = !bind.isIncomingOnly() || bind.isOutgoingOnly();
+      if (isWindows) {
+        if (storeSize) {
+          // We need to set the window size first to avoid the incorrect size in some special cases.
+          // E.g. There are two monitors, the left one is 100% DPI and the right one is 175% DPI.
+          // The window belongs to the left monitor, but if it is moved a little to the right, it will belong to the right monitor.
+          // After restoring, the size will be incorrect.
+          // See known issue in https://github.com/rustdesk/rustdesk/pull/9840
+          await windowManager.setSize(size,
+              ignoreDevicePixelRatio: _ignoreDevicePixelRatio);
+        }
         await restorePos();
-        if (!(bind.isIncomingOnly() || bind.isOutgoingOnly())) {
-          await windowManager.maximize();
+        if (storeSize) {
+          await windowManager.setSize(size,
+              ignoreDevicePixelRatio: _ignoreDevicePixelRatio);
         }
       } else {
-        final storeSize = !bind.isIncomingOnly() || bind.isOutgoingOnly();
-        if (isWindows) {
-          if (storeSize) {
-            // We need to set the window size first to avoid the incorrect size in some special cases.
-            // E.g. There are two monitors, the left one is 100% DPI and the right one is 175% DPI.
-            // The window belongs to the left monitor, but if it is moved a little to the right, it will belong to the right monitor.
-            // After restoring, the size will be incorrect.
-            // See known issue in https://github.com/rustdesk/rustdesk/pull/9840
-            await windowManager.setSize(size,
-                ignoreDevicePixelRatio: _ignoreDevicePixelRatio);
-          }
-          await restorePos();
-          if (storeSize) {
-            await windowManager.setSize(size,
-                ignoreDevicePixelRatio: _ignoreDevicePixelRatio);
-          }
-        } else {
-          if (storeSize) {
-            await windowManager.setSize(size,
-                ignoreDevicePixelRatio: _ignoreDevicePixelRatio);
-          }
-          await restorePos();
+        if (storeSize) {
+          await windowManager.setSize(size,
+              ignoreDevicePixelRatio: _ignoreDevicePixelRatio);
         }
+        await restorePos();
       }
       return true;
     default:
@@ -2766,9 +2807,32 @@ connect(BuildContext context, String id,
   }
 }
 
+const String _kApiAccessTokenKey = 'uu-api-access-token';
+
+String getApiAccessToken() {
+  final saved = bind.getLocalFlutterOption(k: _kApiAccessTokenKey);
+  if (saved.isNotEmpty) return saved;
+  final legacy = bind.mainGetLocalOption(key: 'access_token');
+  if (legacy.isNotEmpty) {
+    // Keep Rust's `access_token` empty so open-source hbbs does not deadlock
+    // waiting for a Pro-only `secure_tcp` KeyExchange handshake.
+    bind.setLocalFlutterOption(k: _kApiAccessTokenKey, v: legacy);
+    bind.mainSetLocalOption(key: 'access_token', value: '');
+    return legacy;
+  }
+  return '';
+}
+
+Future<void> setApiAccessToken(String token) async {
+  await bind.setLocalFlutterOption(k: _kApiAccessTokenKey, v: token);
+  if (bind.mainGetLocalOption(key: 'access_token').isNotEmpty) {
+    await bind.mainSetLocalOption(key: 'access_token', value: '');
+  }
+}
+
 Map<String, String> getHttpHeaders() {
   return {
-    'Authorization': 'Bearer ${bind.mainGetLocalOption(key: 'access_token')}'
+    'Authorization': 'Bearer ${getApiAccessToken()}'
   };
 }
 
@@ -3691,7 +3755,7 @@ ColorFilter? svgColor(Color? color) {
 }
 
 // ignore: must_be_immutable
-class ComboBox extends StatelessWidget {
+class ComboBox extends StatefulWidget {
   late final List<String> keys;
   late final List<String> values;
   late final String initialKey;
@@ -3709,57 +3773,135 @@ class ComboBox extends StatelessWidget {
   }) : super(key: key);
 
   @override
-  Widget build(BuildContext context) {
-    var index = keys.indexOf(initialKey);
-    if (index < 0) {
-      index = 0;
+  State<ComboBox> createState() => _ComboBoxState();
+}
+
+class _ComboBoxState extends State<ComboBox> {
+  late int _selectedIndex;
+  bool _hovered = false;
+  bool _open = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncIndex();
+  }
+
+  @override
+  void didUpdateWidget(covariant ComboBox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialKey != widget.initialKey ||
+        oldWidget.keys.length != widget.keys.length) {
+      _syncIndex();
     }
-    var ref = values[index].obs;
-    current = keys[index];
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(
-          color: enabled
-              ? MyTheme.color(context).border2 ?? MyTheme.border
-              : MyTheme.border,
+  }
+
+  void _syncIndex() {
+    final idx = widget.keys.indexOf(widget.initialKey);
+    _selectedIndex = idx < 0 ? 0 : idx;
+    if (widget.keys.isNotEmpty) {
+      widget.current = widget.keys[_selectedIndex];
+    }
+  }
+
+  Future<void> _openMenu() async {
+    if (!widget.enabled || widget.keys.isEmpty) return;
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    setState(() => _open = true);
+    final entries = <UuMenuEntry<int>>[
+      for (int i = 0; i < widget.values.length; i++)
+        UuMenuEntry.item(
+          value: i,
+          label: widget.values[i],
+          selected: i == _selectedIndex,
         ),
-        borderRadius:
-            BorderRadius.circular(8), //border raiuds of dropdown button
-      ),
-      height: 42, // should be the height of a TextField
-      child: Obx(() => DropdownButton<String>(
-            isExpanded: true,
-            value: ref.value,
-            elevation: 16,
-            underline: Container(),
-            style: TextStyle(
-                color: enabled
-                    ? Theme.of(context).textTheme.titleMedium?.color
-                    : disabledTextColor(context, enabled)),
-            icon: const Icon(
-              Icons.expand_more_sharp,
-              size: 20,
-            ).marginOnly(right: 15),
-            onChanged: enabled
-                ? (String? newValue) {
-                    if (newValue != null && newValue != ref.value) {
-                      ref.value = newValue;
-                      current = newValue;
-                      onChanged(keys[values.indexOf(newValue)]);
-                    }
-                  }
-                : null,
-            items: values.map<DropdownMenuItem<String>>((String value) {
-              return DropdownMenuItem<String>(
-                value: value,
+    ];
+    final picked = await showUuPopupMenu<int>(
+      context: context,
+      anchorBox: box,
+      minWidth: box.size.width,
+      maxWidth: box.size.width,
+      maxHeight: 300,
+      entries: entries,
+    );
+    if (!mounted) return;
+    setState(() => _open = false);
+    if (picked != null && picked != _selectedIndex && picked < widget.keys.length) {
+      setState(() => _selectedIndex = picked);
+      widget.current = widget.keys[picked];
+      widget.onChanged(widget.keys[picked]);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fillColor = isDark
+        ? (_hovered || _open
+            ? const Color(0xFF1F2636)
+            : const Color(0xFF141821))
+        : (_hovered || _open
+            ? const Color(0xFFF8FAFC)
+            : Colors.white);
+    final borderColor = _open
+        ? MyTheme.accent
+        : (_hovered && widget.enabled
+            ? MyTheme.accent.withOpacity(0.45)
+            : (isDark ? const Color(0xFF2A3242) : const Color(0xFFE2E8F0)));
+    final textColor = widget.enabled
+        ? Theme.of(context).textTheme.titleMedium?.color
+        : disabledTextColor(context, widget.enabled);
+    final label = (_selectedIndex >= 0 && _selectedIndex < widget.values.length)
+        ? widget.values[_selectedIndex]
+        : '';
+
+    return MouseRegion(
+      cursor: widget.enabled
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.enabled ? _openMenu : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: fillColor,
+            border: Border.all(
+              color: borderColor,
+              width: _open ? 1.4 : 1.0,
+            ),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            children: [
+              Expanded(
                 child: Text(
-                  value,
-                  style: const TextStyle(fontSize: 15),
+                  label,
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                ).marginOnly(left: 15),
-              );
-            }).toList(),
-          )),
+                  style: TextStyle(fontSize: 14, color: textColor),
+                ),
+              ),
+              const SizedBox(width: 8),
+              AnimatedRotation(
+                turns: _open ? 0.5 : 0.0,
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
+                child: Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: textColor?.withOpacity(0.75),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     ).marginOnly(bottom: 5);
   }
 }
@@ -4146,7 +4288,7 @@ extension WorkaroundFreezeLinuxMint on Widget {
 
 // Don't use `extension` here, the border looks weird if using `extension` in my test.
 Widget workaroundWindowBorder(BuildContext context, Widget child) {
-  if (!isWin10) {
+  if (!isWin10 || desktopType == DesktopType.main) {
     return child;
   }
 

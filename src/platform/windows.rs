@@ -4342,6 +4342,18 @@ impl Drop for WallPaperRemover {
     }
 }
 
+pub fn get_wallpaper_bytes() -> ResultType<Vec<u8>> {
+    let path = match WallPaperRemover::get_recent_wallpaper() {
+        Ok(path) if std::path::Path::new(&path).is_file() => path,
+        _ => wallpaper::get().map_err(|e| anyhow!("{}", e))?,
+    };
+    let data = std::fs::read(&path).map_err(|e| anyhow!("failed to read wallpaper: {e}"))?;
+    if data.is_empty() {
+        bail!("wallpaper file is empty");
+    }
+    Ok(data)
+}
+
 fn get_uninstall_amyuni_idd() -> String {
     match std::env::current_exe() {
         Ok(path) => format!("\"{}\" --uninstall-amyuni-idd", path.to_str().unwrap_or("")),

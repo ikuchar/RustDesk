@@ -2507,6 +2507,7 @@ impl Connection<'_> {
             port_forward: self.port_forward_address.clone(),
             peer_id,
             name,
+            hostname: self.lr.my_hostname.clone(),
             avatar: self.lr.avatar.clone(),
             authorized,
             keyboard: self.keyboard,
@@ -2760,6 +2761,52 @@ impl Connection<'_> {
         );
         state.password = new_password;
         state.failures = 0;
+    }
+
+    async fn validate_same_account_token(&self, token: &str) -> bool {
+        let token = token.trim();
+        if token.is_empty() {
+            return false;
+        }
+        let local_user = Config::get_option("uu-account-user");
+        let local_user = local_user.trim();
+        if local_user.is_empty() {
+            return false;
+        }
+        let api_server = crate::get_api_server(
+            Config::get_option("api-server"),
+            Config::get_option("custom-rendezvous-server"),
+        );
+        let api_server = api_server.trim().trim_end_matches('/');
+        if api_server.is_empty() {
+            return false;
+        }
+        let url = format!("{api_server}/api/currentUser");
+        let client = crate::hbbs_http::create_http_client_async_with_url(&url).await;
+        let body = json!({
+            "id": Config::get_id(),
+            "uuid": crate::encode64(hbb_common::get_uuid()),
+        });
+        let Ok(resp) = client
+            .post(&url)
+            .header("Authorization", format!("Bearer {token}"))
+            .json(&body)
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await
+        else {
+            return false;
+        };
+        if !resp.status().is_success() {
+            return false;
+        }
+        let Ok(val) = resp.json::<serde_json::Value>().await else {
+            return false;
+        };
+        val.get("name")
+            .and_then(|v| v.as_str())
+            .map(|n| n.trim().eq_ignore_ascii_case(local_user))
+            .unwrap_or(false)
     }
 
     fn validate_password(&mut self, allow_permanent_password: bool) -> bool {
@@ -3185,6 +3232,17 @@ impl Connection<'_> {
                 crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
                     && is_logon();
 
+            if !lr.account_token.is_empty()
+                && self.validate_same_account_token(&lr.account_token).await
+            {
+                self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::PermanentPassword);
+                if !self.send_logon_response_and_keep_alive().await {
+                    return false;
+                }
+                self.try_start_cm(lr.my_id.clone(), lr.my_name.clone(), self.authorized);
+                return true;
+            }
+
             if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
                 || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()
             {
@@ -3209,6 +3267,10 @@ impl Connection<'_> {
                 }
                 self.try_start_cm(lr.my_id.clone(), lr.my_name.clone(), self.authorized);
             } else if lr.password.is_empty() {
+                if !lr.account_token.is_empty() {
+                    self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_EMPTY)
+                        .await;
+                }
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 if should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {
                     if let Some(keep_alive) = self.prepare_terminal_login_for_authorization().await
@@ -4275,6 +4337,9 @@ impl Connection<'_> {
                         );
                         self.refresh_video_display(Some(request.display as usize));
                     }
+                }
+                Some(message::Union::WallpaperRequest(request)) => {
+                    self.handle_wallpaper_request(request).await;
                 }
                 Some(message::Union::PortForwardChannel(ch)) => self.handle_port_forward_channel(ch),
                 Some(message::Union::TerminalAction(action)) => {
@@ -5912,6 +5977,20 @@ impl Connection<'_> {
         allow_err!(self.stream.send(&msg).await);
     }
 
+    async fn handle_wallpaper_request(&mut self, request: WallpaperRequest) {
+        let mut response = WallpaperResponse::new();
+        response.sid = request.sid;
+        match tokio::task::spawn_blocking(crate::platform::get_wallpaper_bytes).await {
+            Ok(Ok(data)) if data.len() <= 20 * 1024 * 1024 => response.data = data.into(),
+            Ok(Ok(_)) => response.msg = "wallpaper file is too large".to_owned(),
+            Ok(Err(e)) => response.msg = e.to_string(),
+            Err(e) => response.msg = e.to_string(),
+        }
+        let mut msg = Message::new();
+        msg.set_wallpaper_response(response);
+        self.send(msg).await;
+    }
+
     pub fn alive_conns() -> Vec<i32> {
         ALIVE_CONNS.lock().unwrap().clone()
     }
@@ -6441,6 +6520,8 @@ impl Connection<'_> {
             Some(message::Union::MultiClipboards(_)) => "multi_clipboards",
             Some(message::Union::ScreenshotRequest(_)) => "screenshot_request",
             Some(message::Union::ScreenshotResponse(_)) => "screenshot_response",
+            Some(message::Union::WallpaperRequest(_)) => "wallpaper_request",
+            Some(message::Union::WallpaperResponse(_)) => "wallpaper_response",
             Some(message::Union::TerminalAction(_)) => "terminal_action",
             Some(message::Union::TerminalResponse(_)) => "terminal_response",
             Some(message::Union::PortForwardChannel(_)) => "port_forward_channel",

@@ -27,6 +27,25 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   if (auto result = service_control::HandleCommand(command_line)) {
     return static_cast<int>(*result);
   }
+  // Suppress the legacy Rust service tray process (--tray); the main window
+  // provides the unified native Windows system tray icon and menu.
+  {
+    int argc = 0;
+    wchar_t** argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
+    if (argv != nullptr) {
+      bool is_tray = false;
+      for (int i = 1; i < argc; ++i) {
+        if (wcscmp(argv[i], L"--tray") == 0) {
+          is_tray = true;
+          break;
+        }
+      }
+      ::LocalFree(argv);
+      if (is_tray) {
+        return EXIT_SUCCESS;
+      }
+    }
+  }
   HINSTANCE hInstance = LoadLibraryA("librustdesk.dll");
   if (!hInstance)
   {

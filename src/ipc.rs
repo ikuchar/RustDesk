@@ -356,6 +356,8 @@ pub enum Data {
         is_terminal: bool,
         peer_id: String,
         name: String,
+        #[serde(default)]
+        hostname: String,
         avatar: String,
         authorized: bool,
         port_forward: String,

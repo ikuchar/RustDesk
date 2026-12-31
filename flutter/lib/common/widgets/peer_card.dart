@@ -1456,6 +1456,13 @@ void _rdpDialog(String id) async {
                     Expanded(
                       child: Obx(() => TextField(
                             obscureText: secure.value,
+                            keyboardType: TextInputType.visiblePassword,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.allow(
+                                  RegExp(r'[\x20-\x7E]')),
+                            ],
+                            autocorrect: false,
+                            enableSuggestions: false,
                             maxLength: maxLength,
                             decoration: InputDecoration(
                                 labelText:

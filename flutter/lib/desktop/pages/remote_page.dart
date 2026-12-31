@@ -21,6 +21,7 @@ import '../../models/shortcut_model.dart';
 import '../../common/shared_state.dart';
 import '../../utils/image.dart';
 import '../widgets/remote_toolbar.dart';
+import '../widgets/uu_remote_toolbar.dart';
 import '../widgets/kb_layout_type_chooser.dart';
 import '../widgets/tabbar_widget.dart';
 import 'macos_full_screen_focus_recovery.dart';
@@ -136,6 +137,26 @@ class _RemotePageState extends State<RemotePage>
 
   SessionID get sessionId => _ffi.sessionId;
 
+  Future<void> _initPeerQuality() async {
+    try {
+      await bind.sessionSetImageQuality(
+          sessionId: _ffi.sessionId, value: kRemoteImageQualityBest);
+      await bind.sessionSetViewStyle(
+          sessionId: _ffi.sessionId, value: kRemoteViewStyleOriginal);
+      if (mounted) {
+        await _ffi.canvasModel.updateViewStyle();
+      }
+      if (!bind.sessionGetToggleOptionSync(
+          sessionId: _ffi.sessionId, arg: 'i444')) {
+        await bind.sessionToggleOption(
+            sessionId: _ffi.sessionId, value: 'i444');
+        await bind.sessionChangePreferCodec(sessionId: _ffi.sessionId);
+      }
+    } catch (e) {
+      debugPrint('init peer quality failed: $e');
+    }
+  }
+
   _RemotePageState(String id) {
     _initStates(id);
   }
@@ -161,6 +182,18 @@ class _RemotePageState extends State<RemotePage>
     Get.put<FFI>(_ffi, tag: widget.id);
     _ffi.imageModel.addCallbackOnFirstImage((String peerId) {
       _ffi.canvasModel.activateLocalCursor();
+      if (bind.getLocalFlutterOption(k: 'uu-default-quality-v4-init') != 'Y') {
+        bind.mainSetUserDefaultOption(
+            key: kOptionViewStyle, value: kRemoteViewStyleOriginal);
+        bind.mainSetUserDefaultOption(
+            key: kOptionImageQuality, value: kRemoteImageQualityBest);
+        bind.setLocalFlutterOption(k: 'uu-default-quality-v4-init', v: 'Y');
+      }
+      final peerQualityInitKey = 'uu-peer-quality-v4-${widget.id}';
+      if (bind.getLocalFlutterOption(k: peerQualityInitKey) != 'Y') {
+        bind.setLocalFlutterOption(k: peerQualityInitKey, v: 'Y');
+        unawaited(_initPeerQuality());
+      }
       showKBLayoutTypeChooserIfNeeded(
           _ffi.ffiModel.pi.platform, _ffi.dialogManager);
       _ffi.recordingModel
@@ -712,10 +745,11 @@ class _RemotePageState extends State<RemotePage>
       );
 
   Widget buildBody(BuildContext context) {
-    remoteToolbar(BuildContext context) => RemoteToolbar(
+    remoteToolbar(BuildContext context) => UuRemoteToolbar(
           id: widget.id,
           ffi: _ffi,
           state: widget.toolbarState,
+          tabController: widget.tabController,
           onEnterOrLeaveImageSetter: (id, func) {
             _instanceIdOnEnterOrLeaveImage4Toolbar = id;
             _onEnterOrLeaveImage4Toolbar = func;
@@ -1319,7 +1353,7 @@ class _ImagePaintState extends State<ImagePaint> {
             Obx(() => Texture(
                   textureId: textureId.value,
                   filterQuality:
-                      isViewOriginal ? FilterQuality.none : FilterQuality.low,
+                      isViewOriginal ? FilterQuality.none : FilterQuality.high,
                 )),
             displays[i],
           ),

@@ -71,6 +71,43 @@ use std::{
     },
 };
 
+fn save_wallpaper_preview(peer_id: &str, data: &[u8]) {
+    if peer_id.is_empty() || data.is_empty() {
+        return;
+    }
+    let supported = data.starts_with(&[0xFF, 0xD8, 0xFF])
+        || data.starts_with(b"\x89PNG\r\n\x1a\n")
+        || data.starts_with(b"BM")
+        || data.starts_with(b"GIF8")
+        || (data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP");
+    if !supported {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") else {
+            return;
+        };
+        let dir = PathBuf::from(local_app_data)
+            .join("RustDesk")
+            .join("previews");
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let path = dir.join(format!("wallpaper_{peer_id}.png"));
+        let tmp = dir.join(format!("wallpaper_{peer_id}.png.tmp"));
+        if std::fs::write(&tmp, data).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+            for ext in ["png", "jpg", "jpeg"] {
+                let _ = std::fs::remove_file(dir.join(format!("{peer_id}.{ext}")));
+            }
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = peer_id;
+}
+
 pub struct Remote<T: InvokeUiSession> {
     handler: Session<T>,
     audio_sender: MediaSender,
@@ -1791,6 +1828,11 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                         }
                         self.handler.handle_peer_info(pi);
+                        if self.handler.is_default() {
+                            let mut msg = Message::new();
+                            msg.set_wallpaper_request(WallpaperRequest::new());
+                            allow_err!(peer.send(&msg).await);
+                        }
                         #[cfg(all(target_os = "windows", not(feature = "flutter")))]
                         self.check_clipboard_file_context();
                         if self.handler.is_default() {
@@ -2595,6 +2637,17 @@ impl<T: InvokeUiSession> Remote<T> {
                     crate::client::screenshot::set_screenshot(response.data);
                     self.handler
                         .handle_screenshot_resp(response.sid, response.msg);
+                }
+                Some(message::Union::WallpaperResponse(response)) => {
+                    if response.msg.is_empty() && !response.data.is_empty() {
+                        let peer_id = self.handler.get_id();
+                        let data = response.data;
+                        tokio::task::spawn_blocking(move || {
+                            save_wallpaper_preview(&peer_id, &data)
+                        });
+                    } else if !response.msg.is_empty() {
+                        log::debug!("Wallpaper request failed: {}", response.msg);
+                    }
                 }
                 Some(message::Union::TerminalResponse(response)) => {
                     use base::message_proto::terminal_response::Union;

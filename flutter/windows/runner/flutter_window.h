@@ -36,6 +36,16 @@ class FlutterWindow : public Win32Window {
 
   // Number of force-redraw attempts made so far.
   UINT force_redraw_tries_ = 0;
+
+  // Native Windows system tray support for the main window.
+  bool tray_created_ = false;
+  bool allow_real_close_ = false;
+  UINT taskbar_created_msg_ = 0;
+  void InitTrayIcon();
+  void DestroyTrayIcon();
+  void ShowTrayMenu(HWND hwnd);
+  void RestoreMainWindow(HWND hwnd);
+  void WriteTrayActionFlag(const char* action);
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

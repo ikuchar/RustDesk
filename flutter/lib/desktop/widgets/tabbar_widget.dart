@@ -11,6 +11,7 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/remote_page.dart';
 import 'package:flutter_hbb/desktop/pages/view_camera_page.dart';
 import 'package:flutter_hbb/main.dart';
+import 'package:flutter_hbb/desktop/widgets/uu_remote_toolbar.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:get/get.dart';
@@ -252,6 +253,7 @@ class DesktopTab extends StatefulWidget {
   final Color? selectedTabBackgroundColor;
   final Color? unSelectedTabBackgroundColor;
   final Color? selectedBorderColor;
+  final double? tabBarHeight;
 
   final DesktopTabController controller;
 
@@ -277,6 +279,7 @@ class DesktopTab extends StatefulWidget {
     this.selectedTabBackgroundColor,
     this.unSelectedTabBackgroundColor,
     this.selectedBorderColor,
+    this.tabBarHeight,
   }) : super(key: key);
 
   static RxString tablabelGetter(String peerId) {
@@ -521,25 +524,40 @@ class _DesktopTabState extends State<DesktopTab>
     super.onWindowClose();
   }
 
+  double get _effectiveTabBarHeight => widget.tabBarHeight ?? _kTabBarHeight;
+
   @override
   Widget build(BuildContext context) {
     return Column(children: [
       Obx(() {
         if (stateGlobal.showTabBar.isTrue &&
             !(kUseCompatibleUiMode && isHideSingleItem())) {
+          if (tabType == DesktopTabType.remoteScreen &&
+              !kUseCompatibleUiMode &&
+              !isMacOS) {
+            return UuRemoteWindowTopBar(
+              controller: controller,
+              onWindowClose: onWindowCloseButton,
+            );
+          }
           final showBottomDivider = _showTabBarBottomDivider(tabType);
+          final barHeight = _effectiveTabBarHeight;
           return SizedBox(
-            height: _kTabBarHeight,
+            height: barHeight,
             child: Column(
               children: [
                 SizedBox(
-                  height:
-                      showBottomDivider ? _kTabBarHeight - 1 : _kTabBarHeight,
+                  height: showBottomDivider ? barHeight - 1 : barHeight,
                   child: _buildBar(),
                 ),
                 if (showBottomDivider)
-                  const Divider(
+                  Container(
                     height: 1,
+                    color: tabType == DesktopTabType.main
+                        ? (Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFF222938)
+                            : const Color(0xFFECEFF4))
+                        : Theme.of(context).dividerColor,
                   ),
               ],
             ),
@@ -649,16 +667,27 @@ class _DesktopTabState extends State<DesktopTab>
                       child: Row(children: [
                         Offstage(
                           offstage: !showLogo,
-                          child: loadIcon(16),
+                          child: loadIcon(
+                              tabType == DesktopTabType.main ? 18 : 16),
                         ),
                         Offstage(
                             offstage: !showTitle,
-                            child: const Text(
-                              "RustDesk",
-                              style: TextStyle(fontSize: 13),
-                            ).marginOnly(left: 2))
+                            child: Text(
+                              bind.mainGetAppNameSync(),
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: tabType == DesktopTabType.main
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                                color: Theme.of(context)
+                                    .textTheme
+                                    .titleMedium
+                                    ?.color,
+                              ),
+                            ).marginOnly(
+                                left: tabType == DesktopTabType.main ? 8 : 2))
                       ]).marginOnly(
-                        left: 5,
+                        left: tabType == DesktopTabType.main ? 12 : 5,
                         right: 10,
                       ),
                     ),
@@ -779,7 +808,58 @@ class WindowActionPanelState extends State<WindowActionPanel> {
           }
         }),
         if (widget.tail != null) widget.tail!,
-        if (!kUseCompatibleUiMode)
+        if (!kUseCompatibleUiMode &&
+            widget.tabController.tabType == DesktopTabType.main &&
+            !isMacOS) ...[
+          if (widget.tail != null)
+            Container(
+              width: 1,
+              height: 14,
+              margin: const EdgeInsets.symmetric(horizontal: 6),
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? Colors.white.withOpacity(0.10)
+                  : const Color(0xFFE2E8F0),
+            ),
+          Row(
+            children: [
+              if (widget.showMinimize)
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: _WinCaptionIconButton(
+                    message: 'Minimize',
+                    kind: _WinCaptionIconKind.minimize,
+                    onTap: () {
+                      if (widget.isMainWindow) {
+                        windowManager.minimize();
+                      } else {
+                        WindowController.fromWindowId(kWindowId!).minimize();
+                      }
+                    },
+                  ),
+                ),
+              if (widget.showClose)
+                _WinCaptionIconButton(
+                  message: 'Close',
+                  kind: _WinCaptionIconKind.close,
+                  isClose: true,
+                  onTap: () async {
+                    final res = await widget.onClose?.call() ?? true;
+                    if (res) {
+                      Future.delayed(Duration.zero, () async {
+                        if (widget.isMainWindow) {
+                          await windowManager.close();
+                        } else {
+                          await WindowController.fromWindowId(kWindowId!)
+                              .close();
+                        }
+                      });
+                    }
+                  },
+                ),
+              const SizedBox(width: 7),
+            ],
+          ),
+        ] else if (!kUseCompatibleUiMode)
           Row(
             children: [
               if (widget.showMinimize && !isMacOS)
@@ -1321,6 +1401,107 @@ class _ActionIconState extends State<ActionIcon> {
         ),
       ),
     );
+  }
+}
+
+enum _WinCaptionIconKind { minimize, close }
+
+class _WinCaptionIconButton extends StatefulWidget {
+  final String message;
+  final _WinCaptionIconKind kind;
+  final VoidCallback? onTap;
+  final bool isClose;
+
+  const _WinCaptionIconButton({
+    required this.message,
+    required this.kind,
+    this.onTap,
+    this.isClose = false,
+  });
+
+  @override
+  State<_WinCaptionIconButton> createState() => _WinCaptionIconButtonState();
+}
+
+class _WinCaptionIconButtonState extends State<_WinCaptionIconButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final defaultColor =
+        isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155);
+    final hoverBg = widget.isClose
+        ? const Color(0xFFE81123)
+        : (isDark
+            ? Colors.white.withOpacity(0.08)
+            : Colors.black.withOpacity(0.06));
+    final iconColor = (_hovered && widget.isClose) ? Colors.white : defaultColor;
+
+    return Tooltip(
+      message: translate(widget.message),
+      waitDuration: const Duration(milliseconds: 700),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: _hovered ? hoverBg : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            alignment: Alignment.center,
+            child: CustomPaint(
+              size: const Size(10, 10),
+              painter: _WinCaptionIconPainter(
+                kind: widget.kind,
+                color: iconColor,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WinCaptionIconPainter extends CustomPainter {
+  final _WinCaptionIconKind kind;
+  final Color color;
+
+  const _WinCaptionIconPainter({
+    required this.kind,
+    required this.color,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.2
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+
+    if (kind == _WinCaptionIconKind.minimize) {
+      final y = size.height / 2;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    } else {
+      canvas.drawLine(
+          const Offset(0.5, 0.5), Offset(size.width - 0.5, size.height - 0.5), paint);
+      canvas.drawLine(
+          Offset(size.width - 0.5, 0.5), Offset(0.5, size.height - 0.5), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _WinCaptionIconPainter oldDelegate) {
+    return oldDelegate.color != color || oldDelegate.kind != kind;
   }
 }
 

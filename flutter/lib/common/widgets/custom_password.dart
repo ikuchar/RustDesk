@@ -61,7 +61,16 @@ class MinCharactersValidationRule extends ValidationRule {
   MinCharactersValidationRule(this._numberOfCharacters);
 
   @override
-  String get name => translate('length>=$_numberOfCharacters');
+  String get name {
+    final key = 'length>=$_numberOfCharacters';
+    final translated = translate(key);
+    if (translated != key) return translated;
+    final base8 = translate('length>=8');
+    if (base8 != 'length>=8' && base8.contains('8')) {
+      return base8.replaceFirst('8', '$_numberOfCharacters');
+    }
+    return translated;
+  }
 
   @override
   bool validate(String value) {

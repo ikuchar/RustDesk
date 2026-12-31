@@ -3455,6 +3455,16 @@ impl Drop for WallPaperRemover {
     }
 }
 
+pub fn get_wallpaper_bytes() -> ResultType<Vec<u8>> {
+    let path = wallpaper::get().map_err(|e| anyhow!(e.to_string()))?;
+    let path = path.strip_prefix("file://").unwrap_or(&path);
+    let data = std::fs::read(path).map_err(|e| anyhow!("failed to read wallpaper: {e}"))?;
+    if data.is_empty() {
+        bail!("wallpaper file is empty");
+    }
+    Ok(data)
+}
+
 #[inline]
 pub fn is_x11() -> bool {
     *IS_X11

@@ -814,6 +814,7 @@ class Client {
   bool isTerminal = false;
   String portForward = "";
   String name = "";
+  String hostname = "";
   String avatar = "";
   String peerId = ""; // peer user's id,show at app
   bool keyboard = false;
@@ -843,6 +844,7 @@ class Client {
     isTerminal = json['is_terminal'] ?? false;
     portForward = json['port_forward'];
     name = json['name'];
+    hostname = json['hostname'] ?? '';
     avatar = json['avatar'] ?? '';
     peerId = json['peer_id'];
     keyboard = json['keyboard'];

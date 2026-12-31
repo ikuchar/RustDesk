@@ -8,6 +8,7 @@ import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
+import 'package:flutter_hbb/desktop/widgets/uu_svg_icon.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -888,6 +889,10 @@ class _PasswordWidgetState extends State<PasswordWidget> {
         },
       ),
       obscureText: !_passwordVisible,
+      keyboardType: TextInputType.visiblePassword,
+      inputFormatters: [
+        FilteringTextInputFormatter.allow(RegExp(r'[\x20-\x7E]')),
+      ],
       errorText: widget.errorText,
       focusNode: _focusNode,
       maxLength: widget.maxLength,
@@ -1024,23 +1029,26 @@ _connectDialog(
       }
     }
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final inputFill =
+        isDark ? const Color(0xFF141821) : const Color(0xFFF6F8FC);
+    final inputBorder =
+        isDark ? const Color(0xFF262E3E) : const Color(0xFFE2E8F0);
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
     descWidget(String text) {
-      return Column(
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              text,
-              maxLines: 3,
-              softWrap: true,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 16),
-            ),
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            text,
+            maxLines: 3,
+            softWrap: true,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12.5, color: muted),
           ),
-          Container(
-            height: 8,
-          ),
-        ],
+        ),
       );
     }
 
@@ -1049,44 +1057,99 @@ _connectDialog(
       bool remember,
       ValueChanged<bool?>? onChanged,
     ) {
-      return CheckboxListTile(
-        contentPadding: const EdgeInsets.all(0),
-        dense: true,
-        controlAffinity: ListTileControlAffinity.leading,
-        title: Text(desc),
-        value: remember,
-        onChanged: onChanged,
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => onChanged?.call(!remember),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: Checkbox(
+                    value: remember,
+                    onChanged: onChanged,
+                    activeColor: MyTheme.accent,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    side: BorderSide(color: inputBorder, width: 1.5),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  desc,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Theme.of(context).textTheme.bodyMedium?.color,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       );
     }
 
     osAccountWidget() {
       if (osUsernameController == null || osPasswordController == null) {
-        return Offstage();
+        return const Offstage();
       }
       return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (osAccountDescTip != null) descWidget(translate(osAccountDescTip)),
-          DialogTextField(
-            title: translate(DialogTextField.kUsernameTitle),
+          TextField(
             controller: osUsernameController,
-            prefixIcon: DialogTextField.kUsernameIcon,
-            errorText: null,
-          ),
-          if (errUsername.value.isNotEmpty)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: SelectableText(
-                errUsername.value,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                  fontSize: 12,
-                ),
-                textAlign: TextAlign.left,
-              ).paddingOnly(left: 12, bottom: 2),
+            textInputAction: TextInputAction.next,
+            style: const TextStyle(fontSize: 14),
+            decoration: InputDecoration(
+              hintText: translate(DialogTextField.kUsernameTitle),
+              hintStyle: TextStyle(fontSize: 13.5, color: muted.withOpacity(0.8)),
+              filled: true,
+              fillColor: inputFill,
+              isDense: true,
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+              prefixIcon: Padding(
+                padding: const EdgeInsets.all(11),
+                child: UuSvgIcon('user', size: 16, color: muted),
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: inputBorder),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: inputBorder),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: const BorderSide(color: MyTheme.accent, width: 1.5),
+              ),
             ),
-          PasswordWidget(
+          ).workaroundFreezeLinuxMint(),
+          if (errUsername.value.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 4),
+              child: Text(
+                errUsername.value,
+                style: const TextStyle(fontSize: 12, color: Color(0xFFEF4444)),
+              ),
+            ),
+          const SizedBox(height: 10),
+          _UuModernPasswordField(
             controller: osPasswordController,
             autoFocus: false,
+            hintText: translate('Password'),
+            inputFill: inputFill,
+            inputBorder: inputBorder,
+            muted: muted,
+            onSubmitted: (_) => submit(),
           ),
         ],
       );
@@ -1094,14 +1157,20 @@ _connectDialog(
 
     passwdWidget() {
       if (passwordController == null) {
-        return Offstage();
+        return const Offstage();
       }
       return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           descWidget(translate('verify_rustdesk_password_tip')),
-          PasswordWidget(
+          _UuModernPasswordField(
             controller: passwordController,
             autoFocus: osUsernameController == null,
+            hintText: translate('Enter your password'),
+            inputFill: inputFill,
+            inputBorder: inputBorder,
+            muted: muted,
+            onSubmitted: (_) => submit(),
           ),
           rememberWidget(
             translate('Remember password'),
@@ -1117,37 +1186,204 @@ _connectDialog(
     }
 
     return CustomAlertDialog(
+      titlePadding: const EdgeInsets.fromLTRB(24, 22, 20, 6),
+      contentBoxConstraints:
+          const BoxConstraints(minWidth: 360, maxWidth: 400),
       title: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Icon(Icons.password_rounded, color: MyTheme.accent),
-          Text(translate('Password Required')).paddingOnly(left: 10),
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: MyTheme.accent.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            alignment: Alignment.center,
+            child:
+                const UuSvgIcon('key-round', size: 19, color: MyTheme.accent),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              translate('Password Required'),
+              style: const TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
         ],
       ),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
-        osAccountWidget(),
-        osUsernameController == null || passwordController == null
-            ? Offstage()
-            : Container(height: 12),
-        passwdWidget(),
-      ]),
-      actions: [
-        dialogButton(
-          'Cancel',
-          icon: Icon(Icons.close_rounded),
-          onPressed: cancel,
-          isOutline: true,
+      content: Padding(
+        padding: const EdgeInsets.only(top: 10, bottom: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            osAccountWidget(),
+            if (osUsernameController != null && passwordController != null)
+              const SizedBox(height: 12),
+            passwdWidget(),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 40,
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(color: inputBorder),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: cancel,
+                      child: Text(
+                        translate('Cancel'),
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: Theme.of(context).textTheme.bodyMedium?.color,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: SizedBox(
+                    height: 40,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: MyTheme.accent,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: submit,
+                      child: Text(
+                        translate('OK'),
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
-        dialogButton(
-          'OK',
-          icon: Icon(Icons.done_rounded),
-          onPressed: submit,
-        ),
-      ],
+      ),
       onSubmit: submit,
       onCancel: cancel,
     );
   });
+}
+
+class _UuModernPasswordField extends StatefulWidget {
+  final TextEditingController controller;
+  final bool autoFocus;
+  final String hintText;
+  final Color inputFill;
+  final Color inputBorder;
+  final Color muted;
+  final ValueChanged<String>? onSubmitted;
+
+  const _UuModernPasswordField({
+    required this.controller,
+    required this.autoFocus,
+    required this.hintText,
+    required this.inputFill,
+    required this.inputBorder,
+    required this.muted,
+    this.onSubmitted,
+  });
+
+  @override
+  State<_UuModernPasswordField> createState() => _UuModernPasswordFieldState();
+}
+
+class _UuModernPasswordFieldState extends State<_UuModernPasswordField> {
+  bool _obscure = true;
+  final FocusNode _focusNode = FocusNode();
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoFocus) {
+      _timer = Timer(const Duration(milliseconds: 60), () {
+        if (mounted && _focusNode.canRequestFocus) {
+          _focusNode.requestFocus();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: widget.controller,
+      focusNode: _focusNode,
+      obscureText: _obscure,
+      keyboardType: TextInputType.visiblePassword,
+      inputFormatters: [
+        FilteringTextInputFormatter.allow(RegExp(r'[\x20-\x7E]')),
+      ],
+      autocorrect: false,
+      enableSuggestions: false,
+      textInputAction: TextInputAction.done,
+      onSubmitted: widget.onSubmitted,
+      style: const TextStyle(fontSize: 14),
+      decoration: InputDecoration(
+        hintText: widget.hintText,
+        hintStyle:
+            TextStyle(fontSize: 13.5, color: widget.muted.withOpacity(0.8)),
+        filled: true,
+        fillColor: widget.inputFill,
+        isDense: true,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+        prefixIcon: Padding(
+          padding: const EdgeInsets.all(11),
+          child: UuSvgIcon('lock', size: 16, color: widget.muted),
+        ),
+        suffixIcon: IconButton(
+          splashRadius: 16,
+          icon: UuSvgIcon(
+            _obscure ? 'eye-off' : 'eye',
+            size: 16,
+            color: widget.muted,
+          ),
+          onPressed: () => setState(() => _obscure = !_obscure),
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: widget.inputBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: widget.inputBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: MyTheme.accent, width: 1.5),
+        ),
+      ),
+    ).workaroundFreezeLinuxMint();
+  }
 }
 
 void showWaitUacDialog(
@@ -2627,6 +2863,12 @@ void setSharedAbPasswordDialog(String abName, Peer peer) {
               controller: controller,
               autofocus: true,
               obscureText: !passwordVisible,
+              keyboardType: TextInputType.visiblePassword,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[\x20-\x7E]')),
+              ],
+              autocorrect: false,
+              enableSuggestions: false,
               decoration: InputDecoration(
                 suffixIcon: IconButton(
                   icon: Icon(
@@ -2745,6 +2987,10 @@ void changeUnlockPinDialog(String oldPin, Function() callback) {
             title: 'PIN',
             controller: pinController,
             obscureText: true,
+            keyboardType: TextInputType.visiblePassword,
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[\x20-\x7E]')),
+            ],
             errorText: pinErrorText,
             maxLength: maxLength,
           ),
@@ -2752,6 +2998,10 @@ void changeUnlockPinDialog(String oldPin, Function() callback) {
             title: translate('Confirmation'),
             controller: confirmController,
             obscureText: true,
+            keyboardType: TextInputType.visiblePassword,
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[\x20-\x7E]')),
+            ],
             errorText: confirmationErrorText,
             maxLength: maxLength,
           )

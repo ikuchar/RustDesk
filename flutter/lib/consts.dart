@@ -72,6 +72,8 @@ const String kWindowEventNewPortForward = "new_port_forward";
 const String kWindowEventNewTerminal = "new_terminal";
 const String kWindowEventRestoreTerminalSessions = "restore_terminal_sessions";
 const String kWindowEventActiveSession = "active_session";
+const String kWindowEventCloseSession = "close_session";
+const String kWindowEventRemoteSessionsChanged = "remote_sessions_changed";
 const String kWindowEventActiveDisplaySession = "active_display_session";
 const String kWindowEventGetRemoteList = "get_remote_list";
 const String kWindowEventGetSessionIdList = "get_session_id_list";
@@ -377,8 +379,10 @@ extension StringExtension on String {
   String get nonBreaking => replaceAll(' ', String.fromCharCode($nbsp));
 }
 
-const Size kConnectionManagerWindowSizeClosedChat = Size(300, 490);
-const Size kConnectionManagerWindowSizeOpenChat = Size(700, 490);
+const Size kConnectionManagerWindowSizeClosedChat = Size(380, 150);
+const Size kConnectionManagerWindowSizeWithPerms = Size(380, 110);
+const Size kConnectionManagerWindowSizeCollapsed = Size(50, 50);
+const Size kConnectionManagerWindowSizeOpenChat = Size(720, 392);
 // Tabbar transition duration, now we remove the duration
 const Duration kTabTransitionDuration = Duration.zero;
 const double kEmptyMarginTop = 50;
