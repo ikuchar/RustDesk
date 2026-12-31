@@ -123,13 +123,11 @@ Future<void> _ensureDefaultSelfHostedServer() async {
     final current = await bind.mainGetOption(key: 'custom-rendezvous-server');
     if (current.trim().isEmpty) {
       await bind.mainSetOption(
-          key: 'custom-rendezvous-server', value: '39.105.165.125:21116');
+          key: 'custom-rendezvous-server', value: kBuiltinIdServer);
       await bind.mainSetOption(
-          key: 'relay-server', value: '39.105.165.125:21117');
-      await bind.mainSetOption(
-          key: 'api-server', value: 'http://39.105.165.125:21114');
-      await bind.mainSetOption(
-          key: 'key', value: 's6EhB9zAdTdFuHeqICDQQvql68t02uD2Dtk8nuplmzQ=');
+          key: 'relay-server', value: kBuiltinRelayServer);
+      await bind.mainSetOption(key: 'api-server', value: kBuiltinApiServer);
+      await bind.mainSetOption(key: 'key', value: kBuiltinKey);
     }
     // Clear legacy stop-service flag so the installed background service stays active.
     final stopSvc = await bind.mainGetOption(key: 'stop-service');

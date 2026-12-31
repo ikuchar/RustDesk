@@ -3022,6 +3022,32 @@ bool get kUseCompatibleUiMode =>
 
 bool get isWin10 => windowsBuildNumber.windowsVersion == WindowsTarget.w10;
 
+/// Self-hosted server used by the built-in ("内置服务器") mode of this client.
+const String kBuiltinIdServer = '39.105.165.125:21116';
+const String kBuiltinRelayServer = '39.105.165.125:21117';
+const String kBuiltinApiServer = 'http://39.105.165.125:21114';
+const String kBuiltinKey = 's6EhB9zAdTdFuHeqICDQQvql68t02uD2Dtk8nuplmzQ=';
+
+ServerConfig builtinServerConfig() => ServerConfig(
+    idServer: kBuiltinIdServer,
+    relayServer: kBuiltinRelayServer,
+    apiServer: kBuiltinApiServer,
+    key: kBuiltinKey);
+
+/// Empty options also count as built-in (nothing custom has been configured).
+bool isBuiltinServerConfig(ServerConfig cfg) {
+  final id = cfg.idServer.trim();
+  final relay = cfg.relayServer.trim();
+  final api = cfg.apiServer.trim();
+  final key = cfg.key.trim();
+  final empty = id.isEmpty && relay.isEmpty && api.isEmpty && key.isEmpty;
+  return empty ||
+      (id == kBuiltinIdServer &&
+          relay == kBuiltinRelayServer &&
+          api == kBuiltinApiServer &&
+          key == kBuiltinKey);
+}
+
 class ServerConfig {
   late String idServer;
   late String relayServer;

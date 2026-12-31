@@ -77,30 +77,26 @@ Future<void> ensureDefaultBuiltinServerMigrationOnce() async {
     return;
   }
   try {
-    final curId =
-        bind.mainGetOptionSync(key: 'custom-rendezvous-server').trim();
-    final curRelay = bind.mainGetOptionSync(key: 'relay-server').trim();
-    final curApi = bind.mainGetOptionSync(key: 'api-server').trim();
-    final curKey = bind.mainGetOptionSync(key: 'key').trim();
-    if (curId.isNotEmpty ||
-        curRelay.isNotEmpty ||
-        curApi.isNotEmpty ||
-        curKey.isNotEmpty) {
+    final curCfg = ServerConfig(
+      idServer: bind.mainGetOptionSync(key: 'custom-rendezvous-server').trim(),
+      relayServer: bind.mainGetOptionSync(key: 'relay-server').trim(),
+      apiServer: bind.mainGetOptionSync(key: 'api-server').trim(),
+      key: bind.mainGetOptionSync(key: 'key').trim(),
+    );
+    if (!isBuiltinServerConfig(curCfg)) {
+      // Keep an older version's custom server as the saved custom config
+      // before falling back to the built-in self-hosted server.
       final existingBackup =
           bind.getLocalFlutterOption(k: kUuCustomServerConfigOpt).trim();
       if (existingBackup.isEmpty) {
-        await _saveCustomServerConfig(ServerConfig(
-          idServer: curId,
-          relayServer: curRelay,
-          apiServer: curApi,
-          key: curKey,
-        ));
+        await _saveCustomServerConfig(curCfg);
       }
-      await bind.mainSetOption(key: 'custom-rendezvous-server', value: '');
-      await bind.mainSetOption(key: 'relay-server', value: '');
-      await bind.mainSetOption(key: 'api-server', value: '');
-      await bind.mainSetOption(key: 'key', value: '');
     }
+    await bind.mainSetOption(
+        key: 'custom-rendezvous-server', value: kBuiltinIdServer);
+    await bind.mainSetOption(key: 'relay-server', value: kBuiltinRelayServer);
+    await bind.mainSetOption(key: 'api-server', value: kBuiltinApiServer);
+    await bind.mainSetOption(key: 'key', value: kBuiltinKey);
     await bind.setLocalFlutterOption(k: kUuServerModeOpt, v: 'builtin');
     await bind.setLocalFlutterOption(k: kUuServerSwitchMigratedV1Opt, v: 'Y');
   } catch (e) {
@@ -110,11 +106,13 @@ Future<void> ensureDefaultBuiltinServerMigrationOnce() async {
 
 bool isCustomServerConfigActive() {
   try {
-    final id = bind.mainGetOptionSync(key: 'custom-rendezvous-server').trim();
-    final relay = bind.mainGetOptionSync(key: 'relay-server').trim();
-    final api = bind.mainGetOptionSync(key: 'api-server').trim();
-    final key = bind.mainGetOptionSync(key: 'key').trim();
-    return id.isNotEmpty || relay.isNotEmpty || api.isNotEmpty || key.isNotEmpty;
+    final cfg = ServerConfig(
+      idServer: bind.mainGetOptionSync(key: 'custom-rendezvous-server'),
+      relayServer: bind.mainGetOptionSync(key: 'relay-server'),
+      apiServer: bind.mainGetOptionSync(key: 'api-server'),
+      key: bind.mainGetOptionSync(key: 'key'),
+    );
+    return !isBuiltinServerConfig(cfg);
   } catch (_) {
     return false;
   }
@@ -156,10 +154,7 @@ void showServerSettingsWithValue(
   const labelSpacing = 8.0;
   var isInProgress = false;
 
-  final initialIsCustom = serverConfig.idServer.trim().isNotEmpty ||
-      serverConfig.relayServer.trim().isNotEmpty ||
-      serverConfig.apiServer.trim().isNotEmpty ||
-      serverConfig.key.trim().isNotEmpty;
+  final initialIsCustom = !isBuiltinServerConfig(serverConfig);
   final RxBool useCustomRx = initialIsCustom.obs;
   final RxBool isInProgressRx = false.obs;
 
@@ -215,9 +210,7 @@ void showServerSettingsWithValue(
           customCfg.key.isNotEmpty) {
         await _saveCustomServerConfig(customCfg);
       }
-      final targetCfg = useCustom
-          ? customCfg
-          : ServerConfig(idServer: '', relayServer: '', apiServer: '', key: '');
+      final targetCfg = useCustom ? customCfg : builtinServerConfig();
       bool ret = await setServerConfig(
         null,
         errMsgs,
