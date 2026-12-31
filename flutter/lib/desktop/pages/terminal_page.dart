@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:xterm/xterm.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/terminal_model.dart';
@@ -52,6 +53,32 @@ class _TerminalPageState extends State<TerminalPage>
     with AutomaticKeepAliveClientMixin {
   static const EdgeInsets _defaultTerminalPadding =
       EdgeInsets.symmetric(horizontal: 5.0, vertical: 2.0);
+
+  static const TerminalTheme _uuTerminalTheme = TerminalTheme(
+    cursor: Color(0xFF60A5FA),
+    selection: Color(0x5960A5FA),
+    foreground: Color(0xFFE2E8F0),
+    background: Color(0xFF0F1219),
+    black: Color(0xFF1E293B),
+    red: Color(0xFFF87171),
+    green: Color(0xFF34D399),
+    yellow: Color(0xFFFBBF24),
+    blue: Color(0xFF60A5FA),
+    magenta: Color(0xFFC084FC),
+    cyan: Color(0xFF22D3EE),
+    white: Color(0xFFE2E8F0),
+    brightBlack: Color(0xFF64748B),
+    brightRed: Color(0xFFFCA5A5),
+    brightGreen: Color(0xFF6EE7B7),
+    brightYellow: Color(0xFFFDE68A),
+    brightBlue: Color(0xFF93C5FD),
+    brightMagenta: Color(0xFFD8B4FE),
+    brightCyan: Color(0xFF67E8F9),
+    brightWhite: Color(0xFFFFFFFF),
+    searchHitBackground: Color(0xFFFFFF2B),
+    searchHitBackgroundCurrent: Color(0xFF31FF26),
+    searchHitForeground: Color(0xFF000000),
+  );
 
   late FFI _ffi;
   late TerminalModel _terminalModel;
@@ -202,7 +229,7 @@ class _TerminalPageState extends State<TerminalPage>
   Widget build(BuildContext context) {
     super.build(context);
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: const Color(0xFF0F1219),
       body: LayoutBuilder(
         builder: (context, constraints) {
           final heightPx = constraints.maxHeight;
@@ -213,6 +240,7 @@ class _TerminalPageState extends State<TerminalPage>
             // Note: autofocus is not used here because focus is managed manually
             // via _onTabStateChanged() to handle tab switching properly.
             backgroundOpacity: 1.0,
+            theme: _uuTerminalTheme,
             padding: _calculatePadding(heightPx),
             onSecondaryTapDown: (details, offset) async {
               final selection = _terminalModel.terminalController.selection;

@@ -214,16 +214,7 @@ class _ViewCameraTabPageState extends State<ViewCameraTabPage> {
     );
     final tabWidget = isLinux
         ? buildVirtualWindowFrame(context, child)
-        : workaroundWindowBorder(
-            context,
-            Obx(() => Container(
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                        color: MyTheme.color(context).border!,
-                        width: stateGlobal.windowBorderWidth.value),
-                  ),
-                  child: child,
-                )));
+        : child;
     return isMacOS || kUseCompatibleUiMode
         ? tabWidget
         : Obx(() => SubWindowDragToResizeArea(

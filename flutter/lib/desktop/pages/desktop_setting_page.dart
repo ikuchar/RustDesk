@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
@@ -34,17 +35,18 @@ import '../../common/widgets/dialog.dart';
 import '../../common/widgets/login.dart';
 
 const double _kTabHeight = 36;
-const double _kCardFixedWidth = 680;
-const double _kCardLeftMargin = 20;
-const double _kContentHMargin = 15;
+const double _kCardFixedWidth = 720;
+const EdgeInsets _kCardOuterPadding = EdgeInsets.fromLTRB(24, 12, 24, 4);
+const double _kCardChildInset = 8;
+const double _kCardLeftMargin = 10;
+const double _kContentHMargin = 10;
 const double _kContentHSubMargin = _kContentHMargin + 33;
-const double _kCheckBoxLeftMargin = 10;
-const double _kRadioLeftMargin = 10;
-const double _kListViewBottomMargin = 15;
-const double _kTitleFontSize = 22;
-const double _kContentFontSize = 15;
+const double _kCheckBoxLeftMargin = 0;
+const double _kRadioLeftMargin = 0;
+const double _kListViewBottomMargin = 20;
+const double _kTitleFontSize = 24;
+const double _kContentFontSize = 14;
 const Color _accentColor = MyTheme.accent;
-const String _kSettingPageControllerTag = 'settingPageController';
 const String _kSettingPageTabKeyTag = 'settingPageTabKey';
 
 class _TabInfo {
@@ -97,15 +99,11 @@ class DesktopSettingPage extends StatefulWidget {
       if (index == -1) {
         return;
       }
-      if (Get.isRegistered<PageController>(tag: _kSettingPageControllerTag) &&
-          Get.isRegistered<Rx<SettingsTabKey>>(tag: _kSettingPageTabKeyTag)) {
+      if (Get.isRegistered<Rx<SettingsTabKey>>(tag: _kSettingPageTabKeyTag)) {
         DesktopTabPage.onAddSetting(initialPage: page);
-        PageController controller =
-            Get.find<PageController>(tag: _kSettingPageControllerTag);
         Rx<SettingsTabKey> selected =
             Get.find<Rx<SettingsTabKey>>(tag: _kSettingPageTabKeyTag);
         selected.value = page;
-        controller.jumpToPage(index);
       } else {
         DesktopTabPage.onAddSetting(initialPage: page);
       }
@@ -120,8 +118,13 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         TickerProviderStateMixin,
         AutomaticKeepAliveClientMixin,
         WidgetsBindingObserver {
-  late PageController controller;
   late Rx<SettingsTabKey> selectedTab;
+  late List<Widget> _pages;
+  late int _currentIndex;
+  int? _outgoingIndex;
+  late final AnimationController _fadeController;
+  final Set<int> _builtPages = {};
+  Worker? _tabWorker;
 
   @override
   bool get wantKeepAlive => true;
@@ -135,18 +138,41 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
     if (initialIndex == -1) {
       initialIndex = 0;
     }
+    _currentIndex = initialIndex;
+    _builtPages.add(initialIndex);
     selectedTab = DesktopSettingPage.tabKeys[initialIndex].obs;
     Get.put<Rx<SettingsTabKey>>(selectedTab, tag: _kSettingPageTabKeyTag);
-    controller = PageController(initialPage: initialIndex);
-    Get.put<PageController>(controller, tag: _kSettingPageControllerTag);
-    controller.addListener(() {
-      if (controller.page != null) {
-        int page = controller.page!.toInt();
-        if (page < DesktopSettingPage.tabKeys.length) {
-          selectedTab.value = DesktopSettingPage.tabKeys[page];
-        }
+  }
+
+  void _selectTab(SettingsTabKey key) {
+    final index = DesktopSettingPage.tabKeys.indexOf(key);
+    if (index == -1) return;
+    if (index == _currentIndex) {
+      if (selectedTab.value != key) {
+        selectedTab.value = key;
       }
-    });
+      return;
+    }
+    _switchTo(index);
+    if (selectedTab.value != key) {
+      selectedTab.value = key;
+    }
+  }
+
+  void _switchTo(int index) {
+    if (index < 0 || index >= _pages.length || index == _currentIndex) return;
+    _outgoingIndex = _currentIndex;
+    _currentIndex = index;
+    _builtPages.add(index);
+    if (mounted) setState(() {});
+    _fadeController.forward(from: 0.0);
+  }
+
+  void _onFadeStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && _outgoingIndex != null) {
+      if (!mounted) return;
+      setState(() => _outgoingIndex = null);
+    }
   }
 
   @override
@@ -160,6 +186,16 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   @override
   void initState() {
     super.initState();
+    _pages = _children();
+    _fadeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+      value: 1.0,
+    )..addStatusListener(_onFadeStatus);
+    _tabWorker = ever<SettingsTabKey>(selectedTab, (key) {
+      final index = DesktopSettingPage.tabKeys.indexOf(key);
+      if (index != -1) _switchTo(index);
+    });
     WidgetsBinding.instance.addObserver(this);
     _videoConnTimer =
         periodic_immediate(Duration(milliseconds: 1000), () async {
@@ -176,13 +212,56 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
 
   @override
   void dispose() {
+    _tabWorker?.dispose();
+    _fadeController.dispose();
     _videoConnTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    Get.delete<PageController>(tag: _kSettingPageControllerTag);
-    Get.delete<Rx<SettingsTabKey>>(tag: _kSettingPageTabKeyTag);
-    // Get.delete does not dispose a plain ChangeNotifier.
-    controller.dispose();
+    if (Get.isRegistered<Rx<SettingsTabKey>>(tag: _kSettingPageTabKeyTag) &&
+        identical(selectedTab,
+            Get.find<Rx<SettingsTabKey>>(tag: _kSettingPageTabKeyTag))) {
+      Get.delete<Rx<SettingsTabKey>>(tag: _kSettingPageTabKeyTag);
+    }
     super.dispose();
+  }
+
+  Widget _buildPages(BuildContext context) {
+    final reduceMotion =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    return AnimatedBuilder(
+      animation: _fadeController,
+      builder: (context, _) {
+        final t = reduceMotion
+            ? 1.0
+            : Curves.easeOut.transform(_fadeController.value);
+        return Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            for (int i = 0; i < _pages.length; i++)
+              if (!_builtPages.contains(i))
+                const SizedBox.shrink()
+              else
+                Offstage(
+                  offstage: i != _currentIndex && i != _outgoingIndex,
+                  child: IgnorePointer(
+                    ignoring: i != _currentIndex,
+                    child: ExcludeSemantics(
+                      excluding: i != _currentIndex,
+                      child: TickerMode(
+                        enabled: i == _currentIndex || i == _outgoingIndex,
+                        child: Opacity(
+                          opacity: i == _currentIndex
+                              ? t
+                              : (i == _outgoingIndex ? 1.0 - t : 0.0),
+                          child: _pages[i],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+          ],
+        );
+      },
+    );
   }
 
   List<_TabInfo> _settingTabs() {
@@ -272,10 +351,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   Widget build(BuildContext context) {
     super.build(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final pageBg = isDark ? const Color(0xFF0F1219) : Colors.white;
-    final headerBg = isDark ? const Color(0xFF0F1219) : Colors.white;
-    final borderColor =
-        isDark ? const Color(0xFF222938) : const Color(0xFFECEFF4);
+    final pageBg = isDark ? const Color(0xFF0F1219) : const Color(0xFFF4F6FA);
 
     return Scaffold(
       backgroundColor: pageBg,
@@ -283,32 +359,19 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Container(
-              decoration: BoxDecoration(
-                color: headerBg,
-                border: Border(
-                  bottom: BorderSide(color: borderColor, width: 1),
-                ),
-              ),
-              padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 18, 24, 0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _header(context),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   _topTabBar(tabs: _settingTabs()),
                 ],
               ),
             ),
             Expanded(
-              child: Container(
-                color: pageBg,
-                child: PageView(
-                  controller: controller,
-                  physics: const NeverScrollableScrollPhysics(),
-                  children: _children(),
-                ),
-              ),
+              child: _buildPages(context),
             ),
           ],
         ),
@@ -324,6 +387,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         color: Theme.of(context).textTheme.titleLarge?.color,
         fontSize: _kTitleFontSize,
         fontWeight: FontWeight.w700,
+        letterSpacing: -0.4,
       ),
     );
     return Row(
@@ -366,16 +430,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         child: InkWell(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
           hoverColor: hoverBg,
-          onTap: () {
-            if (selectedTab.value != tab.key) {
-              int index = DesktopSettingPage.tabKeys.indexOf(tab.key);
-              if (index == -1) {
-                return;
-              }
-              controller.jumpToPage(index);
-            }
-            selectedTab.value = tab.key;
-          },
+          onTap: () => _selectTab(tab.key),
           child: Container(
             height: _kTabHeight,
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -422,7 +477,10 @@ class _General extends StatefulWidget {
   State<_General> createState() => _GeneralState();
 }
 
-class _GeneralState extends State<_General> {
+class _GeneralState extends State<_General> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   final RxBool serviceStop =
       isWeb ? RxBool(false) : Get.find<RxBool>(tag: 'stop-service');
   RxBool serviceBtnEnabled = true.obs;
@@ -507,8 +565,10 @@ class _GeneralState extends State<_General> {
       required bool value,
       required ValueChanged<bool> onChanged,
     }) {
-      return Padding(
-        padding: const EdgeInsets.only(left: _kContentHMargin, top: 6, bottom: 6),
+      return _SettingRow(
+        onTap: () => onChanged(!value),
+        padding: const EdgeInsets.only(
+            left: _kContentHMargin, right: 10, top: 4, bottom: 4),
         child: Row(
           children: [
             Expanded(
@@ -578,14 +638,13 @@ class _GeneralState extends State<_General> {
 
   @override
   Widget build(BuildContext context) {
-    final scrollController = ScrollController();
+    super.build(context);
     return ListView(
-      controller: scrollController,
       children: [
         if (isWindows) _systemPowerCard(context),
         if (!isWeb) service(),
         theme(),
-        _Card(title: 'Language', children: [language()]),
+        _Card(title: 'Language', children: [languageRow(context)]),
         if (!isWeb) hwcodec(),
         if (!isWeb) audio(context),
         if (!isWeb) record(context),
@@ -643,21 +702,18 @@ class _GeneralState extends State<_General> {
 
     final isOptFixed = isOptionFixed(kCommConfKeyTheme);
     return _Card(title: 'Theme', children: [
-      _Radio<String>(context,
-          value: 'light',
-          groupValue: current,
-          label: 'Light',
-          onChanged: isOptFixed ? null : onChanged),
-      _Radio<String>(context,
-          value: 'dark',
-          groupValue: current,
-          label: 'Dark',
-          onChanged: isOptFixed ? null : onChanged),
-      _Radio<String>(context,
-          value: 'system',
-          groupValue: current,
-          label: 'Follow System',
-          onChanged: isOptFixed ? null : onChanged),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: _OptionSegmented<String>(
+          items: [
+            _SegmentItem('light', translate('Light')),
+            _SegmentItem('dark', translate('Dark')),
+            _SegmentItem('system', translate('Follow System')),
+          ],
+          selected: current,
+          onChanged: isOptFixed ? null : onChanged,
+        ),
+      ).marginOnly(left: _kContentHMargin, top: 4, bottom: 6),
     ]);
   }
 
@@ -862,7 +918,7 @@ class _GeneralState extends State<_General> {
           update: (_) {
             reloadAllWindows();
           },
-        ).marginOnly(left: _kCheckBoxLeftMargin * 3),
+        ).marginOnly(left: 24),
       ));
     }
     return _Card(title: 'Other', children: children);
@@ -1045,6 +1101,33 @@ class _GeneralState extends State<_General> {
     });
   }
 
+  Widget languageRow(BuildContext context) {
+    final isZh = (Localizations.maybeLocaleOf(context)?.languageCode ?? '')
+            .toLowerCase()
+            .startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').toLowerCase().startsWith('zh') ||
+        bind.mainGetLocalOption(key: 'lang').isEmpty;
+    return _SettingRow(
+      padding: const EdgeInsets.only(
+          left: _kContentHMargin, right: _kContentHMargin, top: 2, bottom: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              isZh ? '显示语言' : 'Display language',
+              style: const TextStyle(fontSize: _kContentFontSize),
+            ),
+          ),
+          const SizedBox(width: 12),
+          SizedBox(
+            width: 180,
+            child: language(),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget language() {
     return futureBuilder(future: () async {
       String langs = await bind.mainGetLangs();
@@ -1073,7 +1156,7 @@ class _GeneralState extends State<_General> {
           if (!isWeb) bind.mainChangeLanguage(lang: key);
         },
         enabled: !isOptFixed,
-      ).marginOnly(left: _kContentHMargin);
+      );
     });
   }
 
@@ -1192,8 +1275,8 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
         title: isZh ? '客户端安全锁定' : 'Client Security Lock',
         children: [
           Padding(
-            padding:
-                const EdgeInsets.only(left: _kContentHMargin, top: 4, bottom: 6),
+            padding: const EdgeInsets.only(
+                left: _kContentHMargin, right: 10, top: 4, bottom: 6),
             child: Row(
               children: [
                 Expanded(
@@ -1366,7 +1449,7 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
         onTap: () {
           onChangedBot(!hasBot.value);
         },
-      ).marginOnly(left: _kCheckBoxLeftMargin + 30);
+      ).marginOnly(left: 30);
 
       final trust = Row(
         children: [
@@ -1411,7 +1494,7 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
                 if (mounted) setState(() {});
               },
             ).marginOnly(
-              left: _kCheckBoxLeftMargin + 20 + _kContentHSubMargin,
+              left: _kContentHSubMargin + 20,
               top: _kContentHMargin,
             ),
         ],
@@ -2105,42 +2188,57 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
               style: const TextStyle(fontSize: _kContentFontSize),
             );
 
-      return ListTile(
-        leading: Icon(icon, color: _accentColor),
-        title: titleWidget,
+      return _SettingRow(
         enabled: !locked,
         onTap: onTap,
-        trailing: trailing,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
+        minHeight: 46,
+        padding: const EdgeInsets.symmetric(horizontal: _kContentHMargin, vertical: 4),
+        child: Opacity(
+          opacity: locked ? 0.45 : 1.0,
+          child: Row(
+            children: [
+              Icon(icon, color: _accentColor, size: 19),
+              const SizedBox(width: 12),
+              Expanded(child: titleWidget),
+              if (trailing != null) ...[
+                const SizedBox(width: 8),
+                trailing,
+              ],
+            ],
+          ),
         ),
-        contentPadding: EdgeInsets.symmetric(horizontal: 16),
-        minLeadingWidth: 0,
-        horizontalTitleGap: 10,
       );
     }
 
     Widget switchWidget(IconData icon, String title, String tooltipMessage,
-            String optionKey) =>
-        listTile(
-          icon: icon,
-          title: title,
-          showTooltip: true,
-          tooltipMessage: tooltipMessage,
-          trailing: Switch(
-            value: mainGetBoolOptionSync(optionKey),
-            onChanged: locked || isOptionFixed(optionKey)
-                ? null
-                : (value) {
-                    mainSetBoolOption(optionKey, value);
-                    setState(() {});
-                  },
-          ),
-        );
+        String optionKey) {
+      final value = mainGetBoolOptionSync(optionKey);
+      final disabled = locked || isOptionFixed(optionKey);
+      void toggle(bool v) {
+        if (disabled) return;
+        mainSetBoolOption(optionKey, v);
+        setState(() {});
+      }
+
+      return listTile(
+        icon: icon,
+        title: title,
+        showTooltip: true,
+        tooltipMessage: tooltipMessage,
+        onTap: disabled ? null : () => toggle(!value),
+        trailing: Switch(
+          value: value,
+          activeColor: Colors.white,
+          activeTrackColor: _accentColor,
+          onChanged: disabled ? null : toggle,
+        ),
+      );
+    }
 
     final outgoingOnly = bind.isOutgoingOnly();
 
-    final divider = const Divider(height: 1, indent: 16, endIndent: 16);
+    final divider = const Divider(
+        height: 1, indent: _kContentHMargin, endIndent: _kContentHMargin);
     return _Card(
       title: 'Network',
       children: [
@@ -2281,11 +2379,14 @@ class _Display extends StatefulWidget {
   State<_Display> createState() => _DisplayState();
 }
 
-class _DisplayState extends State<_Display> {
+class _DisplayState extends State<_Display> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   @override
   Widget build(BuildContext context) {
-    final scrollController = ScrollController();
-    return ListView(controller: scrollController, children: [
+    super.build(context);
+    return ListView(children: [
       viewStyle(context),
       scrollStyle(context),
       imageQuality(context),
@@ -2306,16 +2407,17 @@ class _DisplayState extends State<_Display> {
 
     final groupValue = bind.mainGetUserDefaultOption(key: kOptionViewStyle);
     return _Card(title: 'Default View Style', children: [
-      _Radio(context,
-          value: kRemoteViewStyleOriginal,
-          groupValue: groupValue,
-          label: 'Scale original',
-          onChanged: isOptFixed ? null : onChanged),
-      _Radio(context,
-          value: kRemoteViewStyleAdaptive,
-          groupValue: groupValue,
-          label: 'Scale adaptive',
-          onChanged: isOptFixed ? null : onChanged),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: _OptionSegmented<String>(
+          items: [
+            _SegmentItem(kRemoteViewStyleOriginal, translate('Scale original')),
+            _SegmentItem(kRemoteViewStyleAdaptive, translate('Scale adaptive')),
+          ],
+          selected: groupValue,
+          onChanged: isOptFixed ? null : onChanged,
+        ),
+      ).marginOnly(left: _kContentHMargin, top: 4, bottom: 6),
     ]);
   }
 
@@ -2335,23 +2437,21 @@ class _DisplayState extends State<_Display> {
       setState(() {});
     }
 
+    final items = <_SegmentItem<String>>[
+      _SegmentItem(kRemoteScrollStyleAuto, translate('ScrollAuto')),
+      _SegmentItem(kRemoteScrollStyleBar, translate('Scrollbar')),
+      if (!isWeb) _SegmentItem(kRemoteScrollStyleEdge, translate('ScrollEdge')),
+    ];
     return _Card(title: 'Default Scroll Style', children: [
-      _Radio(context,
-          value: kRemoteScrollStyleAuto,
-          groupValue: groupValue,
-          label: 'ScrollAuto',
-          onChanged: isOptFixed ? null : onChanged),
-      _Radio(context,
-          value: kRemoteScrollStyleBar,
-          groupValue: groupValue,
-          label: 'Scrollbar',
-          onChanged: isOptFixed ? null : onChanged),
-      if (!isWeb) ...[
-        _Radio(context,
-            value: kRemoteScrollStyleEdge,
-            groupValue: groupValue,
-            label: 'ScrollEdge',
-            onChanged: isOptFixed ? null : onChanged),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: _OptionSegmented<String>(
+          items: items,
+          selected: groupValue,
+          onChanged: isOptFixed ? null : onChanged,
+        ),
+      ).marginOnly(left: _kContentHMargin, top: 4, bottom: 6),
+      if (!isWeb)
         Offstage(
             offstage: groupValue != kRemoteScrollStyleEdge,
             child: EdgeThicknessControl(
@@ -2362,7 +2462,6 @@ class _DisplayState extends State<_Display> {
                   ? null
                   : onEdgeScrollEdgeThicknessChanged,
             )),
-      ],
     ]);
   }
 
@@ -2376,26 +2475,19 @@ class _DisplayState extends State<_Display> {
     final isOptFixed = isOptionFixed(kOptionImageQuality);
     final groupValue = bind.mainGetUserDefaultOption(key: kOptionImageQuality);
     return _Card(title: 'Default Image Quality', children: [
-      _Radio(context,
-          value: kRemoteImageQualityBest,
-          groupValue: groupValue,
-          label: 'Good image quality',
-          onChanged: isOptFixed ? null : onChanged),
-      _Radio(context,
-          value: kRemoteImageQualityBalanced,
-          groupValue: groupValue,
-          label: 'Balanced',
-          onChanged: isOptFixed ? null : onChanged),
-      _Radio(context,
-          value: kRemoteImageQualityLow,
-          groupValue: groupValue,
-          label: 'Optimize reaction time',
-          onChanged: isOptFixed ? null : onChanged),
-      _Radio(context,
-          value: kRemoteImageQualityCustom,
-          groupValue: groupValue,
-          label: 'Custom',
-          onChanged: isOptFixed ? null : onChanged),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: _OptionSegmented<String>(
+          items: [
+            _SegmentItem(kRemoteImageQualityBest, translate('Good image quality')),
+            _SegmentItem(kRemoteImageQualityBalanced, translate('Balanced')),
+            _SegmentItem(kRemoteImageQualityLow, translate('Optimize reaction time')),
+            _SegmentItem(kRemoteImageQualityCustom, translate('Custom')),
+          ],
+          selected: groupValue,
+          onChanged: isOptFixed ? null : onChanged,
+        ),
+      ).marginOnly(left: _kContentHMargin, top: 4, bottom: 6),
       Offstage(
         offstage: groupValue != kRemoteImageQualityCustom,
         child: customImageQualitySetting(),
@@ -2452,51 +2544,33 @@ class _DisplayState extends State<_Display> {
 
     final groupValue =
         bind.mainGetUserDefaultOption(key: kOptionCodecPreference);
-    var hwRadios = [];
+    final items = <_SegmentItem<String>>[
+      _SegmentItem('auto', translate('Auto')),
+      _SegmentItem('vp8', translate('VP8')),
+      _SegmentItem('vp9', translate('VP9')),
+      _SegmentItem('av1', translate('AV1')),
+    ];
     final isOptFixed = isOptionFixed(kOptionCodecPreference);
     try {
       final Map codecsJson = jsonDecode(bind.mainSupportedHwdecodings());
-      final h264 = codecsJson['h264'] ?? false;
-      final h265 = codecsJson['h265'] ?? false;
-      if (h264) {
-        hwRadios.add(_Radio(context,
-            value: 'h264',
-            groupValue: groupValue,
-            label: 'H264',
-            onChanged: isOptFixed ? null : onChanged));
+      if (codecsJson['h264'] == true) {
+        items.add(_SegmentItem('h264', translate('H264')));
       }
-      if (h265) {
-        hwRadios.add(_Radio(context,
-            value: 'h265',
-            groupValue: groupValue,
-            label: 'H265',
-            onChanged: isOptFixed ? null : onChanged));
+      if (codecsJson['h265'] == true) {
+        items.add(_SegmentItem('h265', translate('H265')));
       }
     } catch (e) {
       debugPrint("failed to parse supported hwdecodings, err=$e");
     }
     return _Card(title: 'Default Codec', children: [
-      _Radio(context,
-          value: 'auto',
-          groupValue: groupValue,
-          label: 'Auto',
-          onChanged: isOptFixed ? null : onChanged),
-      _Radio(context,
-          value: 'vp8',
-          groupValue: groupValue,
-          label: 'VP8',
-          onChanged: isOptFixed ? null : onChanged),
-      _Radio(context,
-          value: 'vp9',
-          groupValue: groupValue,
-          label: 'VP9',
-          onChanged: isOptFixed ? null : onChanged),
-      _Radio(context,
-          value: 'av1',
-          groupValue: groupValue,
-          label: 'AV1',
-          onChanged: isOptFixed ? null : onChanged),
-      ...hwRadios,
+      Align(
+        alignment: Alignment.centerLeft,
+        child: _OptionSegmented<String>(
+          items: items,
+          selected: groupValue,
+          onChanged: isOptFixed ? null : onChanged,
+        ),
+      ).marginOnly(left: _kContentHMargin, top: 4, bottom: 6),
     ]);
   }
 
@@ -2547,19 +2621,24 @@ class _DisplayState extends State<_Display> {
       setState(() {});
     }
 
-    return GestureDetector(
-        child: Row(
-          children: [
-            Checkbox(
-                    value: value,
-                    onChanged: isOptFixed ? null : (_) => onChanged(!value))
-                .marginOnly(right: 5),
-            Expanded(
-              child: Text(translate(label)),
-            )
-          ],
-        ).marginOnly(left: _kCheckBoxLeftMargin),
-        onTap: isOptFixed ? null : () => onChanged(!value));
+    return _SettingRow(
+      enabled: !isOptFixed,
+      onTap: () => onChanged(!value),
+      padding: const EdgeInsets.symmetric(horizontal: _kCheckBoxLeftMargin),
+      child: Row(
+        children: [
+          Checkbox(
+            value: value,
+            activeColor: _accentColor,
+            visualDensity: VisualDensity.compact,
+            onChanged: isOptFixed ? null : (_) => onChanged(!value),
+          ).marginOnly(right: 5),
+          Expanded(
+            child: Text(translate(label)),
+          )
+        ],
+      ),
+    );
   }
 
   Widget other(BuildContext context) {
@@ -2576,12 +2655,14 @@ class _Account extends StatefulWidget {
   State<_Account> createState() => _AccountState();
 }
 
-class _AccountState extends State<_Account> {
+class _AccountState extends State<_Account> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   @override
   Widget build(BuildContext context) {
-    final scrollController = ScrollController();
+    super.build(context);
     return ListView(
-      controller: scrollController,
       children: [
         _Card(title: 'Account', children: [accountAction(), useInfo()]),
       ],
@@ -2648,7 +2729,7 @@ class _AccountState extends State<_Account> {
               );
             }),
           ),
-        )).marginOnly(left: 18, top: 16);
+        )).marginOnly(left: _kContentHMargin, top: 16);
   }
 
   Widget? _buildUserAvatar() {
@@ -2696,19 +2777,22 @@ class _CheckboxState extends State<_Checkbox> {
       });
     }
 
-    return GestureDetector(
+    return _SettingRow(
+      onTap: () => onChanged(!value),
+      padding: const EdgeInsets.symmetric(horizontal: _kCheckBoxLeftMargin),
       child: Row(
         children: [
           Checkbox(
             value: value,
+            activeColor: _accentColor,
+            visualDensity: VisualDensity.compact,
             onChanged: (_) => onChanged(!value),
           ).marginOnly(right: 5),
           Expanded(
             child: Text(translate(widget.label)),
           )
         ],
-      ).marginOnly(left: _kCheckBoxLeftMargin),
-      onTap: () => onChanged(!value),
+      ),
     );
   }
 }
@@ -2720,11 +2804,15 @@ class _Printer extends StatefulWidget {
   State<_Printer> createState() => __PrinterState();
 }
 
-class __PrinterState extends State<_Printer> {
+class __PrinterState extends State<_Printer>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   @override
   Widget build(BuildContext context) {
-    final scrollController = ScrollController();
-    return ListView(controller: scrollController, children: [
+    super.build(context);
+    return ListView(children: [
       outgoing(context),
       incoming(context),
     ]).marginOnly(bottom: _kListViewBottomMargin);
@@ -2867,7 +2955,10 @@ class _About extends StatefulWidget {
   State<_About> createState() => _AboutState();
 }
 
-class _AboutState extends State<_About> {
+class _AboutState extends State<_About> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   bool _checkingUpdate = false;
 
   Future<Map<String, String>> _loadAboutInfo() async {
@@ -2982,6 +3073,7 @@ class _AboutState extends State<_About> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isZh = (Localizations.maybeLocaleOf(context)?.languageCode ?? '')
             .toLowerCase()
@@ -3225,6 +3317,329 @@ class _AboutState extends State<_About> {
 
 //#region components
 
+class _SettingRow extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final bool enabled;
+  final EdgeInsetsGeometry padding;
+  final double minHeight;
+
+  const _SettingRow({
+    Key? key,
+    required this.child,
+    this.onTap,
+    this.enabled = true,
+    this.padding = const EdgeInsets.symmetric(horizontal: 6),
+    this.minHeight = 0,
+  }) : super(key: key);
+
+  @override
+  State<_SettingRow> createState() => _SettingRowState();
+}
+
+class _SettingRowState extends State<_SettingRow> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final interactive = widget.enabled && widget.onTap != null;
+    final hoverBg =
+        isDark ? Colors.white.withOpacity(0.055) : const Color(0xFFF3F5F9);
+    final pressBg =
+        isDark ? Colors.white.withOpacity(0.09) : const Color(0xFFE9EDF4);
+    // The resting colour keeps the hover colour's RGB with zero alpha so the
+    // implicit animation fades alpha only instead of flashing through grey.
+    final Color bg;
+    if (!interactive) {
+      bg = Colors.transparent;
+    } else if (_pressed) {
+      bg = pressBg;
+    } else if (_hovered) {
+      bg = hoverBg;
+    } else {
+      bg = hoverBg.withAlpha(0);
+    }
+
+    return MouseRegion(
+      cursor: interactive ? SystemMouseCursors.click : MouseCursor.defer,
+      onEnter: (_) {
+        if (interactive && !_hovered) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (_hovered || _pressed) {
+          setState(() {
+            _hovered = false;
+            _pressed = false;
+          });
+        }
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: interactive ? (_) => setState(() => _pressed = true) : null,
+        onTapUp: interactive ? (_) => setState(() => _pressed = false) : null,
+        onTapCancel: interactive
+            ? () {
+                if (_pressed) setState(() => _pressed = false);
+              }
+            : null,
+        onTap: interactive ? widget.onTap : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 130),
+          curve: Curves.easeOut,
+          padding: widget.padding,
+          alignment: widget.minHeight > 0 ? Alignment.centerLeft : null,
+          constraints: widget.minHeight > 0
+              ? BoxConstraints(minHeight: widget.minHeight)
+              : null,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+class _SegmentItem<T> {
+  final T value;
+  final String label;
+
+  const _SegmentItem(this.value, this.label);
+}
+
+class _OptionSegmented<T> extends StatefulWidget {
+  final List<_SegmentItem<T>> items;
+  final T selected;
+  final ValueChanged<T>? onChanged;
+
+  const _OptionSegmented({
+    Key? key,
+    required this.items,
+    required this.selected,
+    this.onChanged,
+  }) : super(key: key);
+
+  @override
+  State<_OptionSegmented<T>> createState() => _OptionSegmentedState<T>();
+}
+
+class _OptionSegmentedState<T> extends State<_OptionSegmented<T>> {
+  final GlobalKey _stackKey = GlobalKey();
+  final Map<int, GlobalKey> _itemKeys = {};
+  Map<int, Rect> _rects = const {};
+
+  bool get _interactive => widget.onChanged != null;
+
+  GlobalKey _keyFor(int index) =>
+      _itemKeys.putIfAbsent(index, () => GlobalKey());
+
+  void _measure() {
+    if (!mounted) return;
+    final stackBox = _stackKey.currentContext?.findRenderObject();
+    if (stackBox is! RenderBox || !stackBox.hasSize) return;
+    final next = <int, Rect>{};
+    for (int i = 0; i < widget.items.length; i++) {
+      final box = _itemKeys[i]?.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) return;
+      next[i] = box.localToGlobal(Offset.zero, ancestor: stackBox) & box.size;
+    }
+    if (!_rectsEqual(next, _rects)) {
+      setState(() => _rects = next);
+    }
+  }
+
+  bool _rectsEqual(Map<int, Rect> a, Map<int, Rect> b) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      final other = b[entry.key];
+      if (other == null) return false;
+      if ((other.left - entry.value.left).abs() > 0.5 ||
+          (other.top - entry.value.top).abs() > 0.5 ||
+          (other.width - entry.value.width).abs() > 0.5 ||
+          (other.height - entry.value.height).abs() > 0.5) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final trackBg = isDark ? const Color(0xFF161B25) : const Color(0xFFE9EDF3);
+    final pillBg = isDark ? const Color(0xFF283142) : Colors.white;
+    final pillBorder =
+        isDark ? const Color(0xFF354155) : const Color(0xFFE1E6EE);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+    final selectedIndex =
+        widget.items.indexWhere((e) => e.value == widget.selected);
+    final selectedRect = selectedIndex >= 0 ? _rects[selectedIndex] : null;
+
+    return Opacity(
+      opacity: _interactive ? 1.0 : 0.45,
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: trackBg,
+          borderRadius: BorderRadius.circular(11),
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          physics: const ClampingScrollPhysics(),
+          child: Stack(
+            key: _stackKey,
+            children: [
+              if (selectedRect != null)
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  left: selectedRect.left,
+                  top: 0,
+                  width: selectedRect.width,
+                  height: selectedRect.height,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: pillBg,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: pillBorder, width: 1),
+                      boxShadow: [
+                        if (!isDark)
+                          const BoxShadow(
+                            color: Color(0x140F172A),
+                            blurRadius: 5,
+                            offset: Offset(0, 1.5),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (int i = 0; i < widget.items.length; i++)
+                    _SegmentButton(
+                      key: _keyFor(i),
+                      label: widget.items[i].label,
+                      selected: i == selectedIndex,
+                      enabled: _interactive,
+                      onTap: () {
+                        final onChanged = widget.onChanged;
+                        if (onChanged != null) {
+                          onChanged(widget.items[i].value);
+                        }
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SegmentButton extends StatefulWidget {
+  final String label;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _SegmentButton({
+    Key? key,
+    required this.label,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  }) : super(key: key);
+
+  @override
+  State<_SegmentButton> createState() => _SegmentButtonState();
+}
+
+class _SegmentButtonState extends State<_SegmentButton> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final selected = widget.selected;
+    final accent = isDark ? const Color(0xFF60A5FA) : _accentColor;
+    final inactive = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final fg = selected ? accent : inactive;
+    final hoverBg = isDark
+        ? Colors.white.withOpacity(0.06)
+        : Colors.black.withOpacity(0.045);
+    final pressBg = isDark
+        ? Colors.white.withOpacity(0.10)
+        : Colors.black.withOpacity(0.075);
+    final Color bg;
+    if (!widget.enabled || selected) {
+      bg = Colors.transparent;
+    } else if (_pressed) {
+      bg = pressBg;
+    } else if (_hovered) {
+      bg = hoverBg;
+    } else {
+      bg = hoverBg.withAlpha(0);
+    }
+
+    return MouseRegion(
+      cursor: widget.enabled ? SystemMouseCursors.click : MouseCursor.defer,
+      onEnter: (_) {
+        if (widget.enabled && !_hovered) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (_hovered || _pressed) {
+          setState(() {
+            _hovered = false;
+            _pressed = false;
+          });
+        }
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown:
+            widget.enabled ? (_) => setState(() => _pressed = true) : null,
+        onTapUp:
+            widget.enabled ? (_) => setState(() => _pressed = false) : null,
+        onTapCancel: widget.enabled
+            ? () {
+                if (_pressed) setState(() => _pressed = false);
+              }
+            : null,
+        onTap: widget.enabled ? widget.onTap : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOut,
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: AnimatedDefaultTextStyle(
+            duration: const Duration(milliseconds: 150),
+            curve: Curves.easeOut,
+            style: TextStyle(
+              color: fg,
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            ),
+            child: Text(widget.label),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ignore: non_constant_identifier_names
 Widget _Card(
     {required String title,
@@ -3235,42 +3650,63 @@ Widget _Card(
     final cardBg = isDark ? const Color(0xFF171C27) : Colors.white;
     final borderColor =
         isDark ? const Color(0xFF252D3D) : const Color(0xFFE8EDF4);
-    return Row(
-      children: [
-        Flexible(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: _kCardFixedWidth),
-            child: Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: cardBg,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: borderColor, width: 1),
-              ),
-              child: Column(
-                children: [
-                  Row(
+    return Padding(
+      padding: _kCardOuterPadding,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: _kCardFixedWidth),
+          child: Container(
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: borderColor, width: 1),
+              boxShadow: [
+                if (!isDark)
+                  BoxShadow(
+                    color: const Color(0xFF0F172A).withOpacity(0.04),
+                    blurRadius: 10,
+                    offset: const Offset(0, 2),
+                  ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                      _kContentHMargin, 16, _kContentHMargin, 8),
+                  child: Row(
                     children: [
                       Expanded(
-                          child: Text(
-                        translate(title),
-                        textAlign: TextAlign.start,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
+                        child: Text(
+                          translate(title),
+                          textAlign: TextAlign.start,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: isDark
+                                ? const Color(0xFFF1F5F9)
+                                : const Color(0xFF1E293B),
+                          ),
                         ),
-                      )),
+                      ),
                       ...?title_suffix
                     ],
-                  ).marginOnly(left: _kContentHMargin, top: 14, bottom: 8),
-                  ...children
-                      .map((e) => e.marginOnly(top: 4, right: _kContentHMargin)),
-                ],
-              ).marginOnly(bottom: 12),
-            ).marginOnly(left: 24, right: 24, top: 14),
+                  ),
+                ),
+                ...children.map((e) => Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                          _kCardChildInset, 2, _kCardChildInset, 0),
+                      child: e,
+                    )),
+                const SizedBox(height: 8),
+              ],
+            ),
           ),
         ),
-      ],
+      ),
     );
   });
 }
@@ -3321,13 +3757,23 @@ Widget _OptionCheckBox(
     enabled = false;
   }
 
-  return GestureDetector(
+  final interactive = enabled && !isOptFixed;
+  return _SettingRow(
+    enabled: interactive,
+    onTap: interactive
+        ? () {
+            onChanged(!ref.value);
+          }
+        : null,
+    padding: const EdgeInsets.symmetric(horizontal: _kCheckBoxLeftMargin),
     child: Obx(
       () => Row(
         children: [
           Checkbox(
                   value: ref.value,
-                  onChanged: enabled && !isOptFixed ? onChanged : null)
+                  activeColor: _accentColor,
+                  visualDensity: VisualDensity.compact,
+                  onChanged: interactive ? onChanged : null)
               .marginOnly(right: 5),
           Offstage(
             offstage: !ref.value || checkedIcon == null,
@@ -3352,12 +3798,7 @@ Widget _OptionCheckBox(
           ],
         ],
       ),
-    ).marginOnly(left: _kCheckBoxLeftMargin),
-    onTap: enabled && !isOptFixed
-        ? () {
-            onChanged(!ref.value);
-          }
-        : null,
+    ),
   );
 }
 
@@ -3375,10 +3816,18 @@ Widget _Radio<T>(BuildContext context,
           }
         }
       : null;
-  return GestureDetector(
+  return _SettingRow(
+    enabled: onChange2 != null,
+    onTap: () => onChange2?.call(value),
+    padding: const EdgeInsets.symmetric(horizontal: _kRadioLeftMargin),
     child: Row(
       children: [
-        Radio<T>(value: value, groupValue: groupValue, onChanged: onChange2),
+        Radio<T>(
+            value: value,
+            groupValue: groupValue,
+            activeColor: _accentColor,
+            visualDensity: VisualDensity.compact,
+            onChanged: onChange2),
         Expanded(
           child: Text(translate(label),
                   overflow: autoNewLine ? null : TextOverflow.ellipsis,
@@ -3388,8 +3837,7 @@ Widget _Radio<T>(BuildContext context,
               .marginOnly(left: 5),
         ),
       ],
-    ).marginOnly(left: _kRadioLeftMargin),
-    onTap: () => onChange2?.call(value),
+    ),
   );
 }
 
@@ -3565,15 +4013,27 @@ class _WaylandCardState extends State<WaylandCard> {
   }
 }
 
+ButtonStyle _settingsButtonStyle() => ElevatedButton.styleFrom(
+      elevation: 0,
+      backgroundColor: _accentColor,
+      foregroundColor: Colors.white,
+      disabledBackgroundColor: _accentColor.withOpacity(0.35),
+      disabledForegroundColor: Colors.white.withOpacity(0.85),
+      minimumSize: const Size(0, 36),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+    );
+
 // ignore: non_constant_identifier_names
 Widget _Button(String label, Function() onPressed,
     {bool enabled = true, String? tip, ButtonStyle? style}) {
   var button = ElevatedButton(
     onPressed: enabled ? onPressed : null,
+    style: _settingsButtonStyle().merge(style),
     child: Text(
       translate(label),
-    ).marginSymmetric(horizontal: 15),
-    style: style,
+    ),
   );
   StatefulWidget child;
   if (tip == null) {
@@ -3583,7 +4043,7 @@ Widget _Button(String label, Function() onPressed,
   }
   return Row(children: [
     child,
-  ]).marginOnly(left: _kContentHMargin);
+  ]).marginOnly(left: _kContentHMargin, top: 2, bottom: 2);
 }
 
 // ignore: non_constant_identifier_names
@@ -3592,12 +4052,13 @@ Widget _SubButton(String label, Function() onPressed, [bool enabled = true]) {
     children: [
       ElevatedButton(
         onPressed: enabled ? onPressed : null,
+        style: _settingsButtonStyle(),
         child: Text(
           translate(label),
-        ).marginSymmetric(horizontal: 15),
+        ),
       ),
     ],
-  ).marginOnly(left: _kContentHSubMargin);
+  ).marginOnly(left: _kContentHSubMargin, top: 2, bottom: 2);
 }
 
 // ignore: non_constant_identifier_names
@@ -3782,25 +4243,24 @@ class _ShortcutsConfigureRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return _SettingRow(
       onTap: () {
-        Navigator.of(context).push(MaterialPageRoute(
+        Navigator.of(context).push(CupertinoPageRoute(
           builder: (_) => const DesktopKeyboardShortcutsPage(),
         ));
       },
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       child: Row(
         children: [
           Expanded(
-            child: Text(translate('Configure shortcuts...')),
+            child: Text(
+              translate('Configure shortcuts...'),
+              style: const TextStyle(fontSize: _kContentFontSize),
+            ),
           ),
-          Icon(Icons.arrow_forward_ios,
-                  size: 16, color: disabledTextColor(context, true))
-              .marginOnly(right: 4),
+          Icon(Icons.chevron_right_rounded,
+              size: 20, color: disabledTextColor(context, true)),
         ],
-      ).marginOnly(
-        left: _kCheckBoxLeftMargin,
-        top: 6,
-        bottom: 6,
       ),
     );
   }

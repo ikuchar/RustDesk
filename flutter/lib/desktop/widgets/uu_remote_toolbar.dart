@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
@@ -1384,16 +1385,20 @@ class _DarkTopBarIconButton extends StatefulWidget {
   final double width;
   final double height;
   final bool isClose;
+  final bool dark;
   final VoidCallback onTap;
   final Widget child;
+  final Widget Function(bool hovered)? builder;
 
   const _DarkTopBarIconButton({
     required this.tooltip,
     required this.width,
     required this.height,
     this.isClose = false,
+    this.dark = true,
     required this.onTap,
     required this.child,
+    this.builder,
   });
 
   @override
@@ -1408,8 +1413,12 @@ class _DarkTopBarIconButtonState extends State<_DarkTopBarIconButton> {
     final bg = _hovered
         ? (widget.isClose
             ? const Color(0xFFE81123)
-            : Colors.white.withOpacity(0.10))
+            : (widget.dark
+                ? Colors.white.withOpacity(0.10)
+                : Colors.black.withOpacity(0.06)))
         : Colors.transparent;
+    final child =
+        widget.builder != null ? widget.builder!(_hovered) : widget.child;
     return Tooltip(
       message: widget.tooltip,
       waitDuration: const Duration(milliseconds: 500),
@@ -1425,7 +1434,477 @@ class _DarkTopBarIconButtonState extends State<_DarkTopBarIconButton> {
             height: widget.height,
             color: bg,
             alignment: Alignment.center,
-            child: widget.child,
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Palette for the auxiliary window title bars. File transfer / port forward
+/// use the light chrome (matching the main window); terminal / camera keep
+/// the dark chrome.
+class _SubBarPalette {
+  final bool dark;
+  const _SubBarPalette(this.dark);
+
+  Color get bg => dark ? const Color(0xFF181A1F) : Colors.white;
+  Color get border => dark ? const Color(0xFF282B33) : const Color(0xFFECEFF4);
+  Color get labelBg =>
+      dark ? Colors.white.withOpacity(0.08) : const Color(0xFFEAF2FF);
+  Color get labelIcon =>
+      dark ? const Color(0xFF60A5FA) : const Color(0xFF1E6BFF);
+  Color get title =>
+      dark ? Colors.white.withOpacity(0.92) : const Color(0xFF1E293B);
+  Color get separator =>
+      dark ? Colors.white.withOpacity(0.12) : const Color(0xFFE8EDF4);
+  Color get tabSelectedBg =>
+      dark ? const Color(0xFF252830) : const Color(0xFFEDF4FF);
+  Color get tabHoverBg =>
+      dark ? const Color(0xFF20232A) : const Color(0xFFF4F6FA);
+  Color get tabTextSelected =>
+      dark ? Colors.white.withOpacity(0.95) : const Color(0xFF1E6BFF);
+  Color get tabText =>
+      dark ? Colors.white.withOpacity(0.62) : const Color(0xFF64748B);
+  Color get tabIconSelected =>
+      dark ? Colors.white.withOpacity(0.92) : const Color(0xFF1E6BFF);
+  Color get tabIcon =>
+      dark ? Colors.white.withOpacity(0.55) : const Color(0xFF64748B);
+  Color get accentLine =>
+      dark ? const Color(0xFF3B82F6) : const Color(0xFF1E6BFF);
+  Color get closeHoverBg =>
+      dark ? Colors.white.withOpacity(0.14) : const Color(0xFFE2E8F4);
+  Color get closeGlyph =>
+      dark ? Colors.white.withOpacity(0.55) : const Color(0xFF64748B);
+  Color get closeGlyphHover =>
+      dark ? Colors.white.withOpacity(0.95) : const Color(0xFF1E293B);
+  Color get controlGlyph =>
+      dark ? Colors.white.withOpacity(0.78) : const Color(0xFF334155);
+  Color get controlSubtle =>
+      dark ? Colors.white.withOpacity(0.68) : const Color(0xFF475569);
+}
+
+/// Custom title bar for auxiliary windows (file transfer, terminal, port
+/// forwarding and camera viewing). Light chrome for file transfer and port
+/// forwarding, dark chrome for terminal and camera viewing — the latter
+/// matches [UuRemoteWindowTopBar].
+class UuSubWindowTopBar extends StatefulWidget {
+  final DesktopTabController controller;
+  final Future<bool> Function()? onWindowClose;
+  final TabBuilder? tabBuilder;
+  final TabMenuBuilder? tabMenuBuilder;
+  final LabelGetter? labelGetter;
+  final VoidCallback? onAddTab;
+  final String? addTabTooltip;
+
+  const UuSubWindowTopBar({
+    Key? key,
+    required this.controller,
+    this.onWindowClose,
+    this.tabBuilder,
+    this.tabMenuBuilder,
+    this.labelGetter,
+    this.onAddTab,
+    this.addTabTooltip,
+  }) : super(key: key);
+
+  @override
+  State<UuSubWindowTopBar> createState() => _UuSubWindowTopBarState();
+}
+
+class _UuSubWindowTopBarState extends State<UuSubWindowTopBar> {
+  int _lastClickTime = 0;
+
+  bool get _isZh {
+    final lang = bind.mainGetLocalOption(key: 'lang').toLowerCase();
+    return lang.isEmpty || lang.startsWith('zh');
+  }
+
+  bool get _lightBar =>
+      widget.controller.tabType == DesktopTabType.fileTransfer ||
+      widget.controller.tabType == DesktopTabType.portForward;
+
+  void _handleDoubleTap() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final elapsed = now - _lastClickTime;
+    _lastClickTime = now;
+    if (elapsed < bind.getDoubleClickTime()) {
+      toggleMaximize(false).then((v) => stateGlobal.setMaximized(v));
+    }
+  }
+
+  String _windowTitle(DesktopTabType type) {
+    switch (type) {
+      case DesktopTabType.fileTransfer:
+        return _isZh ? '文件传输' : 'File Transfer';
+      case DesktopTabType.terminal:
+        return _isZh ? '终端' : 'Terminal';
+      case DesktopTabType.portForward:
+        return _isZh ? '端口映射' : 'Port Forward';
+      case DesktopTabType.viewCamera:
+        return _isZh ? '查看摄像头' : 'View Camera';
+      default:
+        return '';
+    }
+  }
+
+  IconData _windowIcon(DesktopTabType type) {
+    switch (type) {
+      case DesktopTabType.fileTransfer:
+        return Icons.folder_copy_outlined;
+      case DesktopTabType.terminal:
+        return Icons.terminal_rounded;
+      case DesktopTabType.portForward:
+        return Icons.lan_outlined;
+      case DesktopTabType.viewCamera:
+        return Icons.videocam_outlined;
+      default:
+        return Icons.window_rounded;
+    }
+  }
+
+  Widget _buildWindowLabel(DesktopTabType type, _SubBarPalette pal) {
+    return Container(
+      padding: const EdgeInsets.only(left: 12, right: 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 22,
+            height: 22,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: pal.labelBg,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Icon(
+              _windowIcon(type),
+              size: 13,
+              color: pal.labelIcon,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            _windowTitle(type),
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: pal.title,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Container(
+            width: 1,
+            height: 14,
+            color: pal.separator,
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final type = widget.controller.tabType;
+    final pal = _SubBarPalette(!_lightBar);
+    void maximizePress() {
+      toggleMaximize(false).then((v) => stateGlobal.setMaximized(v));
+    }
+
+    return Container(
+      height: 36,
+      decoration: BoxDecoration(
+        color: pal.bg,
+        border: Border(
+          bottom: BorderSide(color: pal.border, width: 1),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _handleDoubleTap,
+              onPanStart: (_) => startDragging(false),
+              child: Row(
+                children: [
+                  _buildWindowLabel(type, pal),
+                  Expanded(
+                    child: Obx(() {
+                      final tabState = widget.controller.state.value;
+                      final tabs = tabState.tabs;
+                      final selectedIdx = tabState.selected;
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (var i = 0; i < tabs.length; i++)
+                              _SubTabChip(
+                                key: ValueKey('${type.name}:${tabs[i].key}'),
+                                tab: tabs[i],
+                                selected: i == selectedIdx,
+                                pal: pal,
+                                tabBuilder: widget.tabBuilder,
+                                tabMenuBuilder: widget.tabMenuBuilder,
+                                labelGetter: widget.labelGetter,
+                                onTap: () => widget.controller.jumpTo(i),
+                              ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          _DarkTopBarIconButton(
+            dark: pal.dark,
+            tooltip: widget.addTabTooltip ??
+                (_isZh ? '新建连接' : translate('New Connection')),
+            width: 36,
+            height: 35,
+            onTap: widget.onAddTab ??
+                () => rustDeskWinManager.call(
+                    WindowType.Main, kWindowMainWindowOnTop, ''),
+            child: const SizedBox.shrink(),
+            builder: (hovered) => Icon(
+              Icons.add_rounded,
+              size: 17,
+              color: pal.dark
+                  ? Colors.white.withOpacity(hovered ? 0.92 : 0.68)
+                  : pal.controlSubtle,
+            ),
+          ),
+          _DarkTopBarIconButton(
+            dark: pal.dark,
+            tooltip: translate('Minimize'),
+            width: 40,
+            height: 35,
+            onTap: () =>
+                WindowController.fromWindowId(stateGlobal.windowId).minimize(),
+            child: const SizedBox.shrink(),
+            builder: (_) => Container(
+              width: 10,
+              height: 1.2,
+              color: pal.controlGlyph,
+            ),
+          ),
+          Obx(() {
+            final maxed = stateGlobal.isMaximized.value;
+            return _DarkTopBarIconButton(
+              dark: pal.dark,
+              tooltip: translate(maxed ? 'Restore' : 'Maximize'),
+              width: 40,
+              height: 35,
+              onTap: maximizePress,
+              child: const SizedBox.shrink(),
+              builder: (_) => maxed
+                  ? Icon(Icons.filter_none_rounded,
+                      size: 11.5, color: pal.controlGlyph)
+                  : Container(
+                      width: 9.5,
+                      height: 9.5,
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: pal.controlGlyph,
+                          width: 1.15,
+                        ),
+                        borderRadius: BorderRadius.circular(1.5),
+                      ),
+                    ),
+            );
+          }),
+          _DarkTopBarIconButton(
+            dark: pal.dark,
+            tooltip: translate('Close'),
+            width: 40,
+            height: 35,
+            isClose: true,
+            onTap: () async {
+              final ok = await widget.onWindowClose?.call() ?? true;
+              if (ok) {
+                Future.delayed(Duration.zero, () async {
+                  await WindowController.fromWindowId(stateGlobal.windowId)
+                      .close();
+                });
+              }
+            },
+            child: const SizedBox.shrink(),
+            builder: (hovered) => Icon(
+              Icons.close_rounded,
+              size: 15,
+              color: hovered ? Colors.white : pal.controlGlyph,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SubTabChip extends StatefulWidget {
+  final TabInfo tab;
+  final bool selected;
+  final _SubBarPalette pal;
+  final TabBuilder? tabBuilder;
+  final TabMenuBuilder? tabMenuBuilder;
+  final LabelGetter? labelGetter;
+  final VoidCallback onTap;
+
+  const _SubTabChip({
+    Key? key,
+    required this.tab,
+    required this.selected,
+    required this.pal,
+    this.tabBuilder,
+    this.tabMenuBuilder,
+    this.labelGetter,
+    required this.onTap,
+  }) : super(key: key);
+
+  @override
+  State<_SubTabChip> createState() => _SubTabChipState();
+}
+
+class _SubTabChipState extends State<_SubTabChip> {
+  bool _hovered = false;
+  bool _closeHovered = false;
+
+  Widget _buildLabel() {
+    final pal = widget.pal;
+    final textColor = widget.selected ? pal.tabTextSelected : pal.tabText;
+    Widget build(String text) => ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 180),
+          child: Tooltip(
+            message: text,
+            waitDuration: const Duration(milliseconds: 600),
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: widget.selected ? FontWeight.w500 : FontWeight.w400,
+                color: textColor,
+              ),
+            ),
+          ),
+        );
+    final getter = widget.labelGetter;
+    if (getter == null) return build(widget.tab.label);
+    return Obx(() => build(getter(widget.tab.key).value));
+  }
+
+  Widget _buildContent() {
+    final tab = widget.tab;
+    final pal = widget.pal;
+    final showIcon = tab.selectedIcon != null && tab.unselectedIcon != null;
+    final iconColor = widget.selected ? pal.tabIconSelected : pal.tabIcon;
+    final icon = Offstage(
+      offstage: !showIcon,
+      child: Icon(
+        widget.selected ? tab.selectedIcon : tab.unselectedIcon,
+        size: 14,
+        color: iconColor,
+      ).paddingOnly(right: 6),
+    );
+    final label = _buildLabel();
+    final content = widget.tabBuilder != null
+        ? widget.tabBuilder!(tab.key, icon, label, TabThemeConf(iconSize: 14))
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [icon, label],
+          );
+    if (widget.tabMenuBuilder == null) return content;
+    return Listener(
+      onPointerDown: (e) {
+        if (e.kind != ui.PointerDeviceKind.mouse) return;
+        if (e.buttons == 2) {
+          showRightMenu(
+            (cancel) => widget.tabMenuBuilder!(tab.key),
+            target: e.position,
+          );
+        }
+      },
+      child: content,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = widget.pal;
+    final bg = widget.selected
+        ? pal.tabSelectedBg
+        : (_hovered ? pal.tabHoverBg : Colors.transparent);
+    final showClose =
+        widget.tab.closable && widget.tab.onTabCloseButton != null;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) {
+        if (!_hovered) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (_hovered || _closeHovered) {
+          setState(() {
+            _hovered = false;
+            _closeHovered = false;
+          });
+        }
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 108, maxWidth: 240),
+          padding: const EdgeInsets.only(left: 12, right: 8),
+          decoration: BoxDecoration(
+            color: bg,
+            border: Border(
+              right: BorderSide(color: pal.border, width: 1),
+              bottom: BorderSide(
+                color: widget.selected ? pal.accentLine : Colors.transparent,
+                width: 2,
+              ),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _buildContent(),
+              if (showClose) ...[
+                const SizedBox(width: 8),
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  onEnter: (_) => setState(() => _closeHovered = true),
+                  onExit: (_) => setState(() => _closeHovered = false),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.tab.onTabCloseButton,
+                    child: Container(
+                      width: 18,
+                      height: 18,
+                      decoration: BoxDecoration(
+                        color: _closeHovered
+                            ? pal.closeHoverBg
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 12.5,
+                        color: _closeHovered
+                            ? pal.closeGlyphHover
+                            : pal.closeGlyph,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
       ),

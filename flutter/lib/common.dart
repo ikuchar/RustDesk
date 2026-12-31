@@ -4287,8 +4287,11 @@ extension WorkaroundFreezeLinuxMint on Widget {
 }
 
 // Don't use `extension` here, the border looks weird if using `extension` in my test.
+// Session sub-windows (remote / file transfer / port forward / terminal /
+// camera) keep the native DWM shadow and no drawn border line — same as the
+// main window.
 Widget workaroundWindowBorder(BuildContext context, Widget child) {
-  if (!isWin10 || desktopType == DesktopType.main) {
+  if (!isWin10 || desktopType != DesktopType.cm) {
     return child;
   }
 

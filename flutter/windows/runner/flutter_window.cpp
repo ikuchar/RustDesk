@@ -23,6 +23,7 @@
 #include <optional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 #include "resource.h"
 #include "win32_desktop.h"
@@ -123,6 +124,57 @@ void ForceChildRefresh(HWND child) {
                SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_FRAMECHANGED);
 }
 
+HWND g_runner_window_handle = nullptr;
+
+// Auxiliary windows (file transfer / terminal / port forward / camera) are
+// created by the desktop_multi_window plugin with a "hidden" title bar, which
+// keeps an 8px native resize frame on the left/right/bottom - visible as a
+// thin border line. Subclass them so the client area covers the whole window
+// (like the main window) and re-extend the DWM frame by 1px on top so the
+// native drop shadow is kept.
+std::unordered_map<HWND, WNDPROC>& UuSubWindowProcs() {
+  static std::unordered_map<HWND, WNDPROC> procs;
+  return procs;
+}
+
+LRESULT CALLBACK UuSubWindowProc(HWND hwnd, UINT message, WPARAM wparam,
+                                 LPARAM lparam) {
+  auto& procs = UuSubWindowProcs();
+  auto it = procs.find(hwnd);
+  if (it == procs.end()) {
+    return DefWindowProc(hwnd, message, wparam, lparam);
+  }
+  WNDPROC original = it->second;
+  if (message == WM_NCCALCSIZE && wparam) {
+    // Normal state: no native frame at all, Flutter paints edge to edge.
+    // Maximized state falls through to the plugin's handler, which keeps the
+    // inset so the content is not clipped by the screen edges.
+    if (!::IsZoomed(hwnd) && !::IsIconic(hwnd)) {
+      MARGINS margins = {0, 0, 1, 0};
+      DwmExtendFrameIntoClientArea(hwnd, &margins);
+      return 0;
+    }
+  } else if (message == WM_NCDESTROY) {
+    procs.erase(it);
+  }
+  return ::CallWindowProcW(original, hwnd, message, wparam, lparam);
+}
+
+void UuStyleSubWindow(HWND hwnd) {
+  if (!hwnd || !::IsWindow(hwnd)) return;
+  constexpr DWORD kDwmwaBorderColor = 34;
+  constexpr COLORREF kDwmwaColorNone = 0xFFFFFFFE;
+  DwmSetWindowAttribute(hwnd, kDwmwaBorderColor, &kDwmwaColorNone,
+                        sizeof(kDwmwaColorNone));
+  auto& procs = UuSubWindowProcs();
+  if (procs.find(hwnd) != procs.end()) return;
+  WNDPROC original = reinterpret_cast<WNDPROC>(::SetWindowLongPtrW(
+      hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(UuSubWindowProc)));
+  if (original) {
+    procs[hwnd] = original;
+  }
+}
+
 }  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -134,6 +186,7 @@ bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
     return false;
   }
+  g_runner_window_handle = GetHandle();
 
   RECT frame = GetClientArea();
 
@@ -419,6 +472,13 @@ bool FlutterWindow::OnCreate() {
         registry->GetRegistrarForPlugin("TextureRgbaRendererPlugin"));
     FlutterGpuTextureRendererPluginCApiRegisterWithRegistrar(
         registry->GetRegistrarForPlugin("FlutterGpuTextureRendererPluginCApi"));
+    if (flutter_view_controller->view()) {
+      HWND view_hwnd = flutter_view_controller->view()->GetNativeWindow();
+      HWND root_hwnd = view_hwnd ? ::GetAncestor(view_hwnd, GA_ROOT) : nullptr;
+      if (root_hwnd && root_hwnd != g_runner_window_handle) {
+        UuStyleSubWindow(root_hwnd);
+      }
+    }
   });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
@@ -427,13 +487,16 @@ bool FlutterWindow::OnCreate() {
       [this]() { first_frame_rendered_ = true; });
   SetTimer(GetHandle(), kForceRedrawTimerId, kForceRedrawIntervalMs, nullptr);
 
-  if (IsMainWindowProcess()) {
-    // On Windows 11+, hide the 1px DWM border line while keeping the native drop shadow.
+  // On Windows 11+, hide the 1px DWM border line on every window (main and
+  // session sub-windows) while keeping the native drop shadow.
+  {
     constexpr DWORD kDwmwaBorderColor = 34;
     constexpr COLORREF kDwmwaColorNone = 0xFFFFFFFE;
     DwmSetWindowAttribute(GetHandle(), kDwmwaBorderColor, &kDwmwaColorNone,
                           sizeof(kDwmwaColorNone));
+  }
 
+  if (IsMainWindowProcess()) {
     taskbar_created_msg_ = RegisterWindowMessageW(L"TaskbarCreated");
     InitTrayIcon();
   }

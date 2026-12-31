@@ -16,6 +16,7 @@ import 'package:flutter_hbb/desktop/screen/desktop_port_forward_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_remote_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_terminal_screen.dart';
 import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';
+import 'package:flutter_hbb/desktop/widgets/windows_cm_window_position.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -117,6 +118,29 @@ Future<void> main(List<String> args) async {
   }
 }
 
+Future<void> _ensureDefaultSelfHostedServer() async {
+  try {
+    final current = await bind.mainGetOption(key: 'custom-rendezvous-server');
+    if (current.trim().isEmpty) {
+      await bind.mainSetOption(
+          key: 'custom-rendezvous-server', value: '39.105.165.125:21116');
+      await bind.mainSetOption(
+          key: 'relay-server', value: '39.105.165.125:21117');
+      await bind.mainSetOption(
+          key: 'api-server', value: 'http://39.105.165.125:21114');
+      await bind.mainSetOption(
+          key: 'key', value: 's6EhB9zAdTdFuHeqICDQQvql68t02uD2Dtk8nuplmzQ=');
+    }
+    // Clear legacy stop-service flag so the installed background service stays active.
+    final stopSvc = await bind.mainGetOption(key: 'stop-service');
+    if (stopSvc == 'Y') {
+      await bind.mainSetOption(key: 'stop-service', value: '');
+    }
+  } catch (e) {
+    debugPrint('Failed to apply default self-hosted server: $e');
+  }
+}
+
 Future<void> initEnv(String appType) async {
   // global shared preference
   await platformFFI.init(appType);
@@ -124,6 +148,9 @@ Future<void> initEnv(String appType) async {
   // for convenience, use global FFI on mobile platform
   // focus on multi-ffi on desktop first
   await initGlobalFFI();
+  if (appType == kAppTypeMain) {
+    await _ensureDefaultSelfHostedServer();
+  }
   // await Firebase.initializeApp();
   _registerEventHandler();
   // Update the system theme.
@@ -153,12 +180,53 @@ void runMainApp(bool startService) async {
   WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
       isMainWindow: true, alwaysOnTop: alwaysOnTop);
   windowManager.waitUntilReadyToShow(windowOptions, () async {
+    if (isWindows && !kUseCompatibleUiMode) {
+      await windowManager.setAsFrameless();
+      await windowManager.setHasShadow(true);
+    }
+    if (isDesktop) {
+      await windowManager.setMaximizable(false);
+    }
     // Restore the location of the main window before window hide or show.
     await restoreWindowPosition(WindowType.Main);
     // Check the startup argument, if we successfully handle the argument, we keep the main window hidden.
     final handledByUniLinks = await initUniLinks();
+    final startMinimizedArg = kBootArgs.contains('--minimized');
     debugPrint("handled by uni links: $handledByUniLinks");
-    if (handledByUniLinks || handleUriLink(cmdArgs: kBootArgs)) {
+    if (isWindows) {
+      final hostChannel = const MethodChannel('org.rustdesk.rustdesk/host');
+      final autoStartPref = bind.getLocalFlutterOption(k: 'uu-auto-start');
+      final startMinPref = bind.getLocalFlutterOption(k: 'uu-start-minimized');
+      final preventSleepPref =
+          bind.getLocalFlutterOption(k: 'uu-prevent-sleep');
+      final enableAutoStart = autoStartPref != 'N';
+      final enableStartMin = startMinPref != 'N';
+      final enablePreventSleep = preventSleepPref != 'N';
+      if (autoStartPref.isEmpty) {
+        await bind.setLocalFlutterOption(k: 'uu-auto-start', v: 'Y');
+        try {
+          await hostChannel.invokeMethod('setAutoStart', {
+            'enable': enableAutoStart,
+            'minimized': enableStartMin,
+          });
+        } catch (_) {}
+      }
+      if (startMinPref.isEmpty) {
+        await bind.setLocalFlutterOption(k: 'uu-start-minimized', v: 'Y');
+      }
+      if (preventSleepPref.isEmpty) {
+        await bind.setLocalFlutterOption(k: 'uu-prevent-sleep', v: 'Y');
+      }
+      if (enablePreventSleep) {
+        try {
+          await hostChannel
+              .invokeMethod('setPreventSleep', {'enable': true});
+        } catch (_) {}
+      }
+    }
+    if (handledByUniLinks ||
+        handleUriLink(cmdArgs: kBootArgs) ||
+        startMinimizedArg) {
       windowManager.hide();
     } else {
       windowManager.show();
@@ -305,26 +373,49 @@ bool _isCmReadyToShow = false;
 
 showCmWindow({bool isStartup = false}) async {
   if (isStartup) {
+    if (bind.getLocalFlutterOption(k: 'uu-default-remote-modify-init') != 'Y') {
+      await bind.mainSetOption(
+          key: kOptionAllowRemoteConfigModification, value: 'Y');
+      await bind.mainSetLocalOption(
+          key: kOptionAllowRemoteCmModification, value: 'Y');
+      await bind.setLocalFlutterOption(
+          k: 'uu-default-remote-modify-init', v: 'Y');
+    }
     WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
         size: kConnectionManagerWindowSizeClosedChat, alwaysOnTop: true);
     await windowManager.waitUntilReadyToShow(windowOptions, null);
+    if (isWindows) {
+      await windowManager.setSkipTaskbar(true);
+      await windowManager.setMinimumSize(const Size(32, 32));
+      await windowManager.setAsFrameless();
+      await windowManager.setBackgroundColor(Colors.transparent);
+      await windowManager.setHasShadow(false);
+    }
     bind.mainHideDock();
     await Future.wait([
       windowManager.show(),
       windowManager.focus(),
       windowManager.setOpacity(1)
     ]);
-    // ensure initial window size to be changed
-    await windowManager.setSizeAlignment(
-        kConnectionManagerWindowSizeClosedChat, Alignment.topRight);
+    // Dock CM window to bottom-right corner above taskbar.
+    if (isWindows) {
+      await setWindowsCmWindowBounds(kConnectionManagerWindowSizeClosedChat);
+    } else {
+      await windowManager.setSizeAlignment(
+          kConnectionManagerWindowSizeClosedChat, Alignment.bottomRight);
+    }
     _isCmReadyToShow = true;
   } else if (_isCmReadyToShow) {
     if (await windowManager.getOpacity() != 1) {
       await windowManager.setOpacity(1);
       await windowManager.focus();
       await windowManager.minimize(); //needed
-      await windowManager.setSizeAlignment(
-          kConnectionManagerWindowSizeClosedChat, Alignment.topRight);
+      if (isWindows) {
+        await setWindowsCmWindowBounds(kConnectionManagerWindowSizeClosedChat);
+      } else {
+        await windowManager.setSizeAlignment(
+            kConnectionManagerWindowSizeClosedChat, Alignment.bottomRight);
+      }
       windowOnTop(null);
     }
   }
@@ -332,6 +423,14 @@ showCmWindow({bool isStartup = false}) async {
 
 hideCmWindow({bool isStartup = false}) async {
   if (isStartup) {
+    if (bind.getLocalFlutterOption(k: 'uu-default-remote-modify-init') != 'Y') {
+      await bind.mainSetOption(
+          key: kOptionAllowRemoteConfigModification, value: 'Y');
+      await bind.mainSetLocalOption(
+          key: kOptionAllowRemoteCmModification, value: 'Y');
+      await bind.setLocalFlutterOption(
+          k: 'uu-default-remote-modify-init', v: 'Y');
+    }
     WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
         size: kConnectionManagerWindowSizeClosedChat);
     windowManager.setOpacity(0);

@@ -157,17 +157,9 @@ class DesktopTabController {
     state.update((val) {
       if (val != null) {
         val.selected = index;
-        Future.delayed(Duration(milliseconds: 100), (() {
-          if (val.pageController.hasClients) {
-            val.pageController.jumpToPage(index);
-          }
-          val.scrollController.itemCount = val.tabs.length;
-          if (val.scrollController.hasClients &&
-              val.scrollController.itemCount > index) {
-            val.scrollController
-                .scrollToItem(index, center: false, animate: true);
-          }
-        }));
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _syncPage(val, index);
+        });
       }
     });
     if ((isDesktop && (bind.isIncomingOnly() || bind.isOutgoingOnly())) ||
@@ -178,6 +170,29 @@ class DesktopTabController {
       }
     }
     return true;
+  }
+
+  void _syncPage(DesktopTabState val, int index) {
+    final pageController = val.pageController;
+    if (pageController.hasClients) {
+      // Tabs switch in place, like a browser tab strip; sliding whole remote
+      // sessions across the viewport stuttered on heavy pages.
+      if (pageController.page?.round() != index) {
+        pageController.jumpToPage(index);
+      }
+    } else {
+      Future.delayed(const Duration(milliseconds: 80), () {
+        if (pageController.hasClients &&
+            pageController.page?.round() != index) {
+          pageController.jumpToPage(index);
+        }
+      });
+    }
+    val.scrollController.itemCount = val.tabs.length;
+    if (val.scrollController.hasClients &&
+        val.scrollController.itemCount > index) {
+      val.scrollController.scrollToItem(index, center: false, animate: true);
+    }
   }
 
   bool jumpToByKey(String key, {bool callOnSelected = true}) =>
@@ -246,6 +261,8 @@ class DesktopTab extends StatefulWidget {
   // Right click tab menu
   final TabMenuBuilder? tabMenuBuilder;
   final Widget? tail;
+  final VoidCallback? onAddTab;
+  final String? addTabTooltip;
   final Future<bool> Function()? onWindowCloseButton;
   final TabBuilder? tabBuilder;
   final LabelGetter? labelGetter;
@@ -272,6 +289,8 @@ class DesktopTab extends StatefulWidget {
     this.pageViewBuilder,
     this.tabMenuBuilder,
     this.tail,
+    this.onAddTab,
+    this.addTabTooltip,
     this.onWindowCloseButton,
     this.tabBuilder,
     this.labelGetter,
@@ -538,6 +557,19 @@ class _DesktopTabState extends State<DesktopTab>
             return UuRemoteWindowTopBar(
               controller: controller,
               onWindowClose: onWindowCloseButton,
+            );
+          }
+          if (_isUuSubWindowType(tabType) &&
+              !kUseCompatibleUiMode &&
+              !isMacOS) {
+            return UuSubWindowTopBar(
+              controller: controller,
+              onWindowClose: onWindowCloseButton,
+              tabBuilder: tabBuilder,
+              tabMenuBuilder: tabMenuBuilder,
+              labelGetter: labelGetter,
+              onAddTab: widget.onAddTab,
+              addTabTooltip: widget.addTabTooltip,
             );
           }
           final showBottomDivider = _showTabBarBottomDivider(tabType);
@@ -1624,6 +1656,13 @@ class _TabDropDownButtonState extends State<_TabDropDownButton> {
 
 bool _showTabBarBottomDivider(DesktopTabType tabType) {
   return tabType == DesktopTabType.main || tabType == DesktopTabType.install;
+}
+
+bool _isUuSubWindowType(DesktopTabType tabType) {
+  return tabType == DesktopTabType.fileTransfer ||
+      tabType == DesktopTabType.terminal ||
+      tabType == DesktopTabType.portForward ||
+      tabType == DesktopTabType.viewCamera;
 }
 
 class TabbarTheme extends ThemeExtension<TabbarTheme> {

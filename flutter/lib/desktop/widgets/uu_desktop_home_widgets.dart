@@ -80,9 +80,9 @@ class UuPalette {
   Color get accent =>
       isDark ? const Color(0xFF3B82F6) : const Color(0xFF2563EB);
   Color get sidebarActiveBg =>
-      isDark ? const Color(0xFF1E293B) : const Color(0xFFE8EEF7);
+      isDark ? const Color(0xFF233553) : const Color(0xFFD3E3FC);
   Color get sidebarHoverBg =>
-      isDark ? const Color(0xFF1A2232) : const Color(0xFFEEF2F8);
+      isDark ? const Color(0xFF1D2738) : const Color(0xFFE5ECF6);
   Color get textPrimary =>
       isDark ? const Color(0xFFF1F5F9) : const Color(0xFF1E293B);
   Color get textSecondary =>
@@ -153,6 +153,24 @@ String peerDisplayName(Peer peer, {bool isLocal = false}) {
     return remark;
   }
   return peerDeviceName(peer, isLocal: isLocal);
+}
+
+/// Decode the peer's preview wallpaper ahead of time (while the pointer rests
+/// on its list row) so the detail view paints it on the first frame. Must use
+/// the same ResizeImage key as the detail view's Image.file(cacheWidth: ...).
+void warmPeerWallpaperPreview(BuildContext context, String peerId) {
+  try {
+    final localAppData = Platform.environment['LOCALAPPDATA'];
+    if (localAppData == null || localAppData.isEmpty) return;
+    final candidate =
+        '$localAppData\\RustDesk\\previews\\wallpaper_$peerId.png';
+    if (!File(candidate).existsSync()) return;
+    final dpr = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1.0;
+    final width = (820 * dpr).round().clamp(480, 1640).toInt();
+    final provider =
+        ResizeImage.resizeIfNeeded(width, null, FileImage(File(candidate)));
+    precacheImage(provider, context).catchError((_) {});
+  } catch (_) {}
 }
 
 Future<void> applyPeerAlias(Peer peer, String alias) async {
@@ -446,22 +464,51 @@ class _SidebarDeviceItem extends StatefulWidget {
 
 class _SidebarDeviceItemState extends State<_SidebarDeviceItem> {
   bool _hovered = false;
+  DateTime? _lastTapAt;
+
+  // A plain GestureDetector with both onTap and onDoubleTap makes every
+  // single click wait for the double-tap timeout (~300ms) before onTap
+  // fires, which made opening a device feel slow. Fire onTap immediately and
+  // only treat a second click inside the window as a double click.
+  void _handleTap() {
+    final now = DateTime.now();
+    final last = _lastTapAt;
+    if (last != null &&
+        now.difference(last) <= const Duration(milliseconds: 300)) {
+      _lastTapAt = null;
+      widget.onDoubleTap();
+    } else {
+      _lastTapAt = now;
+      widget.onTap();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final bg = widget.selected
-        ? p.sidebarActiveBg
-        : (_hovered ? p.sidebarHoverBg : Colors.transparent);
+    // Keep the hover colour's RGB with zero alpha at rest so the implicit
+    // colour animation fades alpha only instead of flashing through grey.
+    final Color bg;
+    if (widget.selected) {
+      bg = p.sidebarActiveBg;
+    } else if (_hovered) {
+      bg = p.sidebarHoverBg;
+    } else {
+      bg = p.sidebarHoverBg.withAlpha(0);
+    }
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
+      onEnter: (_) {
+        setState(() => _hovered = true);
+        warmPeerWallpaperPreview(context, widget.peer.id);
+      },
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
-        onTap: widget.onTap,
-        onDoubleTap: widget.onDoubleTap,
-        child: Container(
+        onTap: _handleTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOut,
           margin: const EdgeInsets.symmetric(vertical: 2),
           height: 38,
           decoration: BoxDecoration(
@@ -504,9 +551,7 @@ class _SidebarDeviceItemState extends State<_SidebarDeviceItem> {
                           fontWeight: widget.selected
                               ? FontWeight.w600
                               : FontWeight.w400,
-                          color: widget.selected
-                              ? p.textPrimary
-                              : p.textSecondary,
+                          color: widget.selected ? p.accent : p.textSecondary,
                         ),
                       ),
                     ),
@@ -615,9 +660,14 @@ class _SidebarActionItemState extends State<_SidebarActionItem> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final bg = widget.selected
-        ? p.sidebarActiveBg
-        : (_hovered ? p.sidebarHoverBg : Colors.transparent);
+    final Color bg;
+    if (widget.selected) {
+      bg = p.sidebarActiveBg;
+    } else if (_hovered) {
+      bg = p.sidebarHoverBg;
+    } else {
+      bg = p.sidebarHoverBg.withAlpha(0);
+    }
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -625,7 +675,9 @@ class _SidebarActionItemState extends State<_SidebarActionItem> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOut,
           margin: const EdgeInsets.symmetric(vertical: 2),
           height: 38,
           decoration: BoxDecoration(
@@ -665,7 +717,7 @@ class _SidebarActionItemState extends State<_SidebarActionItem> {
                           fontWeight: widget.selected
                               ? FontWeight.w600
                               : FontWeight.w500,
-                          color: p.textPrimary,
+                          color: widget.selected ? p.accent : p.textPrimary,
                         ),
                       ),
                     ),
@@ -705,16 +757,23 @@ class _SidebarFooterButtonState extends State<_SidebarFooterButton> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final bg = widget.selected
-        ? p.sidebarActiveBg
-        : (_hovered ? p.sidebarHoverBg : Colors.transparent);
+    final Color bg;
+    if (widget.selected) {
+      bg = p.sidebarActiveBg;
+    } else if (_hovered) {
+      bg = p.sidebarHoverBg;
+    } else {
+      bg = p.sidebarHoverBg.withAlpha(0);
+    }
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOut,
           height: 38,
           decoration: BoxDecoration(
             color: bg,
@@ -753,7 +812,7 @@ class _SidebarFooterButtonState extends State<_SidebarFooterButton> {
                         fontWeight: widget.selected
                             ? FontWeight.w600
                             : FontWeight.w500,
-                        color: p.textPrimary,
+                        color: widget.selected ? p.accent : p.textPrimary,
                       ),
                     ),
                   ],
@@ -792,45 +851,41 @@ class _UuDeviceDetailViewState extends State<UuDeviceDetailView> {
   @override
   void initState() {
     super.initState();
-    _loadFavState();
-    _loadPreviewWallpaper();
+    _syncPeerState();
   }
 
   @override
   void didUpdateWidget(covariant UuDeviceDetailView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.peer.id != widget.peer.id) {
-      _loadFavState();
-      _loadPreviewWallpaper();
+      _syncPeerState();
     }
   }
 
-  Future<void> _loadPreviewWallpaper() async {
-    String? resolved;
+  // Resolve the favourite flag and preview wallpaper synchronously before the
+  // first build so the page does not render twice while opening.
+  void _syncPeerState() {
+    _isFav = gFFI.favoritePeersModel.peers.any((e) => e.id == widget.peer.id);
+    _wallpaperPath = _resolveWallpaperPath(widget.peer.id);
+  }
+
+  String? _resolveWallpaperPath(String peerId) {
     try {
       final localAppData = Platform.environment['LOCALAPPDATA'];
       if (localAppData != null && localAppData.isNotEmpty) {
         final candidate =
-            '$localAppData\\RustDesk\\previews\\wallpaper_${widget.peer.id}.png';
-        if (await File(candidate).exists()) {
-          resolved = candidate;
+            '$localAppData\\RustDesk\\previews\\wallpaper_$peerId.png';
+        if (File(candidate).existsSync()) {
+          return candidate;
         }
       }
     } catch (_) {}
-    if (mounted && resolved != _wallpaperPath) {
-      setState(() => _wallpaperPath = resolved);
-    }
+    return null;
   }
 
-  Future<void> _loadFavState() async {
-    try {
-      final favs = await bind.mainGetFav();
-      if (mounted) {
-        setState(() {
-          _isFav = favs.contains(widget.peer.id);
-        });
-      }
-    } catch (_) {}
+  int _wallpaperDecodeWidth(BuildContext context) {
+    final dpr = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1.0;
+    return (820 * dpr).round().clamp(480, 1640).toInt();
   }
 
   Future<void> _toggleFav() async {
@@ -1229,6 +1284,8 @@ class _UuDeviceDetailViewState extends State<UuDeviceDetailView> {
                                   Image.file(
                                     File(_wallpaperPath!),
                                     fit: BoxFit.cover,
+                                    cacheWidth: _wallpaperDecodeWidth(context),
+                                    gaplessPlayback: true,
                                     errorBuilder: (_, __, ___) =>
                                         const SizedBox.shrink(),
                                   ),
@@ -1418,7 +1475,7 @@ class _UuDeviceDetailViewState extends State<UuDeviceDetailView> {
                                 child: _CardActionSegment(
                                   palette: p,
                                   icon: Icons.ondemand_video_outlined,
-                                  label: _uuLabel(context, '观看模式',
+                                  label: _uuLabel(context, '查看摄像头',
                                       translate('View camera')),
                                   onTap: () => connect(context, peer.id,
                                       isViewCamera: true),
@@ -2343,6 +2400,22 @@ class _UuDeviceListRow extends StatefulWidget {
 
 class _UuDeviceListRowState extends State<_UuDeviceListRow> {
   bool _hovered = false;
+  DateTime? _lastTapAt;
+
+  // See _SidebarDeviceItemState._handleTap: avoid the double-tap timeout
+  // delaying the single click that opens the device detail view.
+  void _handleTap() {
+    final now = DateTime.now();
+    final last = _lastTapAt;
+    if (last != null &&
+        now.difference(last) <= const Duration(milliseconds: 300)) {
+      _lastTapAt = null;
+      widget.onDoubleTap();
+    } else {
+      _lastTapAt = now;
+      widget.onTap();
+    }
+  }
 
   Future<void> _renamePeer() async {
     final current = peerRemark(widget.peer);
@@ -2433,11 +2506,13 @@ class _UuDeviceListRowState extends State<_UuDeviceListRow> {
 
     return MouseRegion(
       cursor: isLocal ? SystemMouseCursors.basic : SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
+      onEnter: (_) {
+        setState(() => _hovered = true);
+        if (!isLocal) warmPeerWallpaperPreview(context, widget.peer.id);
+      },
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
-        onTap: isLocal ? null : widget.onTap,
-        onDoubleTap: isLocal ? null : widget.onDoubleTap,
+        onTap: isLocal ? null : _handleTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
           height: 62,

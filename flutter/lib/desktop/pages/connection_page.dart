@@ -711,9 +711,45 @@ class _ConnectionPageState extends State<ConnectionPage>
                 : const OnlineStatusWidget(compact: true),
           ),
           Expanded(
-            child: _buildMainContent(context, sidebarAccountPeers, palette),
+            child: _buildAnimatedMainContent(
+                context, sidebarAccountPeers, palette),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildAnimatedMainContent(
+      BuildContext context, List<Peer> accountPeers, UuPalette palette) {
+    final sectionKey = _navSection == UuNavSection.deviceDetail
+        ? '${_navSection.name}:${_selectedPeerId ?? ''}'
+        : _navSection.name;
+    final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    // Fade-through without movement: the outgoing pane fades out quickly and
+    // the incoming one fades in on the same spot. Non-hierarchical switches
+    // (sidebar sections) should not slide — sliding made whole panes appear
+    // to jitter while heavy content was being built.
+    return AnimatedSwitcher(
+      duration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 200),
+      reverseDuration:
+          reduceMotion ? Duration.zero : const Duration(milliseconds: 110),
+      switchInCurve: Curves.easeOut,
+      switchOutCurve: Curves.easeIn,
+      layoutBuilder: (currentChild, previousChildren) => Stack(
+        alignment: Alignment.topLeft,
+        fit: StackFit.expand,
+        children: <Widget>[
+          ...previousChildren,
+          if (currentChild != null) currentChild,
+        ],
+      ),
+      transitionBuilder: (child, animation) =>
+          FadeTransition(opacity: animation, child: child),
+      child: KeyedSubtree(
+        key: ValueKey<String>(sectionKey),
+        child: _buildMainContent(context, accountPeers, palette),
       ),
     );
   }

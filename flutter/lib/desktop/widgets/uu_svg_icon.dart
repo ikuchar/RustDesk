@@ -64,6 +64,23 @@ class UuHoverBox extends StatefulWidget {
 
 class _UuHoverBoxState extends State<UuHoverBox> {
   bool _hovered = false;
+  DateTime? _lastTapAt;
+
+  // GestureDetector with onTap + onDoubleTap delays every single click by the
+  // double-tap timeout. Run onTap immediately and detect a second click in
+  // the window ourselves so chips open without a 300ms stall.
+  void _handleTap() {
+    final now = DateTime.now();
+    final last = _lastTapAt;
+    if (last != null &&
+        now.difference(last) <= const Duration(milliseconds: 300)) {
+      _lastTapAt = null;
+      widget.onDoubleTap?.call();
+    } else {
+      _lastTapAt = now;
+      widget.onTap?.call();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -71,9 +88,12 @@ class _UuHoverBoxState extends State<UuHoverBox> {
     final defaultHoverBg = isDark
         ? Colors.white.withOpacity(0.08)
         : Colors.black.withOpacity(0.055);
-    final bg = _hovered
-        ? (widget.hoverColor ?? defaultHoverBg)
-        : (widget.color ?? Colors.transparent);
+    final hoverTarget = widget.hoverColor ?? defaultHoverBg;
+    // When no resting colour is given, rest on the hover colour at zero alpha
+    // so AnimatedContainer fades alpha instead of interpolating from black
+    // transparent (which flashes grey on light surfaces).
+    final restColor = widget.color ?? hoverTarget.withAlpha(0);
+    final bg = _hovered ? hoverTarget : restColor;
     final effectiveBorder = _hovered
         ? (widget.hoverBorderColor ?? widget.borderColor)
         : widget.borderColor;
@@ -89,9 +109,10 @@ class _UuHoverBoxState extends State<UuHoverBox> {
       },
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onDoubleTap: widget.onDoubleTap,
-        child: Container(
+        onTap: widget.onDoubleTap != null ? _handleTap : widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOut,
           width: widget.width,
           height: widget.height,
           padding: widget.padding,

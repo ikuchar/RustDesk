@@ -165,8 +165,11 @@ class _FileManagerPageState extends State<FileManagerPage>
     super.build(context);
     return Overlay(key: _overlayKeyState.key, initialEntries: [
       OverlayEntry(builder: (_) {
+        final isDark = Theme.of(context).brightness == Brightness.dark;
         return willPopScope(Scaffold(
-          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+          backgroundColor: isDark
+              ? const Color(0xFF0F1219)
+              : const Color(0xFFF4F6FA),
           body: Row(
             children: [
               if (!isWeb)
@@ -200,11 +203,14 @@ class _FileManagerPageState extends State<FileManagerPage>
   }
 
   Widget generateCard(Widget child) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.all(
-          Radius.circular(15.0),
+        color: isDark ? const Color(0xFF171C27) : Colors.white,
+        borderRadius: const BorderRadius.all(Radius.circular(14)),
+        border: Border.all(
+          color: isDark ? const Color(0xFF252D3D) : const Color(0xFFE8EDF4),
         ),
       ),
       child: child,
@@ -215,7 +221,9 @@ class _FileManagerPageState extends State<FileManagerPage>
   /// watch transfer status
   Widget statusList() {
     Widget getIcon(JobProgress job) {
-      final color = Theme.of(context).tabBarTheme.labelColor;
+      final color = Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF94A3B8)
+          : const Color(0xFF64748B);
       switch (job.type) {
         case JobType.deleteDir:
         case JobType.deleteFile:
@@ -367,11 +375,13 @@ class _FileManagerPageState extends State<FileManagerPage>
           itemCount: jobController.jobTable.length,
         );
 
+    final statusEmptyColor = Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFF94A3B8)
+        : const Color(0xFF64748B);
     return PreferredSize(
       preferredSize: const Size(200, double.infinity),
       child: Container(
-          margin: const EdgeInsets.only(top: 16.0, bottom: 16.0, right: 16.0),
-          padding: const EdgeInsets.all(8.0),
+          margin: const EdgeInsets.all(16.0),
           child: Obx(
             () => jobController.jobTable.isEmpty
                 ? generateCard(
@@ -381,17 +391,14 @@ class _FileManagerPageState extends State<FileManagerPage>
                         children: [
                           SvgPicture.asset(
                             "assets/transfer.svg",
-                            colorFilter: svgColor(
-                                Theme.of(context).tabBarTheme.labelColor),
+                            colorFilter: svgColor(statusEmptyColor),
                             height: 40,
                           ).paddingOnly(bottom: 10),
                           Text(
                             translate("No transfers in progress"),
                             textAlign: TextAlign.center,
-                            textScaler: TextScaler.linear(1.20),
-                            style: TextStyle(
-                                color:
-                                    Theme.of(context).tabBarTheme.labelColor),
+                            textScaler: TextScaler.linear(1.10),
+                            style: TextStyle(color: statusEmptyColor),
                           ),
                         ],
                       ),
@@ -479,9 +486,17 @@ class _FileManagerViewState extends State<FileManagerView> {
   @override
   Widget build(BuildContext context) {
     _handleColumnPorportions();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       margin: const EdgeInsets.all(16.0),
       padding: const EdgeInsets.all(8.0),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF171C27) : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark ? const Color(0xFF252D3D) : const Color(0xFFE8EDF4),
+        ),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
