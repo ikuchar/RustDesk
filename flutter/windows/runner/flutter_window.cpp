@@ -103,8 +103,7 @@ bool IsMainWindowProcess() {
   return true;
 }
 
-// A nonzero intermediate width can time out before Flutter resizes its surface.
-// Restoring the old width then leaves that intermediate resize pending. Zero
+// A nonzero intermediate width can time out before Flutter resizes its surface.// Restoring the old width then leaves that intermediate resize pending. Zero
 // width resends metrics without creating a new resize target, as in the plugin.
 void ForceChildRefresh(HWND child) {
   if (!child) {
@@ -122,6 +121,13 @@ void ForceChildRefresh(HWND child) {
                SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_FRAMECHANGED);
   SetWindowPos(child, nullptr, 0, 0, width, height,
                SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_FRAMECHANGED);
+}
+
+bool IsCmWindowProcess() {
+  const wchar_t* cmd = GetCommandLineW();
+  if (!cmd) return false;
+  std::wstring s(cmd);
+  return s.find(L"--cm") != std::wstring::npos;
 }
 
 HWND g_runner_window_handle = nullptr;
@@ -685,6 +691,15 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_SYSCOMMAND:
+      if (IsCmWindowProcess() && (wparam & 0xFFF0) == SC_MINIMIZE) {
+        // A borderless tool window without a taskbar button collapses into a
+        // visible 160x28 stub at the bottom-left corner when minimized. Hide
+        // it instead; showing it later returns it to its docked position.
+        ShowWindow(hwnd, SW_HIDE);
+        return 0;
+      }
+      break;
     case WM_CLOSE:
       if (tray_created_ && !allow_real_close_) {
         ShowWindow(hwnd, SW_HIDE);

@@ -406,16 +406,8 @@ showCmWindow({bool isStartup = false}) async {
   } else if (_isCmReadyToShow) {
     if (await windowManager.getOpacity() != 1) {
       await windowManager.setOpacity(1);
-      await windowManager.focus();
-      await windowManager.minimize(); //needed
       await windowOnTop(null);
       if (isWindows) {
-        // Let the posted minimize/restore messages settle before docking;
-        // otherwise a late restore can move the window away from the corner.
-        // Re-assert once more shortly after in case a late message moved it.
-        await Future.delayed(const Duration(milliseconds: 100));
-        await setWindowsCmWindowBounds(kConnectionManagerWindowSizeClosedChat);
-        await Future.delayed(const Duration(milliseconds: 150));
         await setWindowsCmWindowBounds(kConnectionManagerWindowSizeClosedChat);
       } else {
         await windowManager.setSizeAlignment(
@@ -440,14 +432,12 @@ hideCmWindow({bool isStartup = false}) async {
     windowManager.setOpacity(0);
     await windowManager.waitUntilReadyToShow(windowOptions, null);
     bind.mainHideDock();
-    await windowManager.minimize();
     await windowManager.hide();
     _isCmReadyToShow = true;
   } else if (_isCmReadyToShow) {
     if (await windowManager.getOpacity() != 0) {
       await windowManager.setOpacity(0);
       bind.mainHideDock();
-      await windowManager.minimize();
       await windowManager.hide();
     }
   }
