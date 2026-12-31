@@ -356,32 +356,83 @@ bool FlutterWindow::OnCreate() {
           if (w_it != args_map.end() && h_it != args_map.end() &&
               std::holds_alternative<double>(w_it->second) &&
               std::holds_alternative<double>(h_it->second)) {
-            double scale = 1.0;
-            HMODULE user32 = GetModuleHandleW(L"user32.dll");
-            if (user32) {
-              using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
-              auto get_dpi = reinterpret_cast<GetDpiForWindowFn>(
-                  GetProcAddress(user32, "GetDpiForWindow"));
-              if (get_dpi) {
-                UINT dpi = get_dpi(hwnd);
-                if (dpi > 0) scale = dpi / 96.0;
+            // The caller may dock right after minimizing (to raise the window).
+            // A minimized window's rect is the off-screen iconic position, so
+            // MonitorFromWindow would pick the wrong monitor and a pending
+            // restore could overwrite our placement. Restore synchronously
+            // first, then dock to the bottom-right of the monitor it is on.
+            if (::IsIconic(hwnd)) {
+              ::ShowWindow(hwnd, SW_RESTORE);
+            }
+            HMONITOR monitor =
+                ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO info;
+            info.cbSize = sizeof(MONITORINFO);
+            if (!monitor || !::GetMonitorInfo(monitor, &info)) {
+              POINT origin = {0, 0};
+              monitor = ::MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+              info.cbSize = sizeof(MONITORINFO);
+              if (!monitor || !::GetMonitorInfo(monitor, &info)) {
+                result->Success(true);
+                return;
               }
             }
+            // Use the target monitor's DPI so the size stays correct when the
+            // window moves across monitors with different scaling.
+            UINT dpi = 0;
+            HMODULE shcore = ::LoadLibraryW(L"shcore.dll");
+            if (shcore) {
+              using GetDpiForMonitorFn =
+                  HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+              auto get_dpi_for_monitor = reinterpret_cast<GetDpiForMonitorFn>(
+                  ::GetProcAddress(shcore, "GetDpiForMonitor"));
+              UINT dpi_x = 0;
+              UINT dpi_y = 0;
+              // MDT_EFFECTIVE_DPI == 0
+              if (get_dpi_for_monitor &&
+                  SUCCEEDED(get_dpi_for_monitor(monitor, 0, &dpi_x, &dpi_y))) {
+                dpi = dpi_x;
+              }
+              ::FreeLibrary(shcore);
+            }
+            if (!dpi) {
+              HMODULE user32 = ::GetModuleHandleW(L"user32.dll");
+              if (user32) {
+                using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+                auto get_dpi = reinterpret_cast<GetDpiForWindowFn>(
+                    ::GetProcAddress(user32, "GetDpiForWindow"));
+                if (get_dpi) {
+                  dpi = get_dpi(hwnd);
+                }
+              }
+            }
+            double scale = dpi > 0 ? dpi / 96.0 : 1.0;
             int width = static_cast<int>(
                 std::get<double>(w_it->second) * scale + 0.5);
             int height = static_cast<int>(
                 std::get<double>(h_it->second) * scale + 0.5);
-            HMONITOR monitor =
-                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-            MONITORINFO info;
-            info.cbSize = sizeof(MONITORINFO);
-            if (monitor && GetMonitorInfo(monitor, &info)) {
-              int x = info.rcWork.right - width;
-              int y = info.rcWork.bottom - height;
-              if (x < info.rcWork.left) x = info.rcWork.left;
-              if (y < info.rcWork.top) y = info.rcWork.top;
-              SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height,
+            int x = info.rcWork.right - width;
+            int y = info.rcWork.bottom - height;
+            if (x < info.rcWork.left) x = info.rcWork.left;
+            if (y < info.rcWork.top) y = info.rcWork.top;
+            ::SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height,
                            SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            // A late restore / placement message can move the window once
+            // more; re-assert the docked rect if that happened.
+            RECT rect = {0, 0, 0, 0};
+            if (::GetWindowRect(hwnd, &rect)) {
+              int dx = rect.left - x;
+              int dy = rect.top - y;
+              int dw = (rect.right - rect.left) - width;
+              int dh = (rect.bottom - rect.top) - height;
+              if (dx < 0) dx = -dx;
+              if (dy < 0) dy = -dy;
+              if (dw < 0) dw = -dw;
+              if (dh < 0) dh = -dh;
+              if (dx > 2 || dy > 2 || dw > 2 || dh > 2) {
+                ::SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height,
+                               SWP_NOACTIVATE | SWP_SHOWWINDOW);
+              }
             }
           }
         }

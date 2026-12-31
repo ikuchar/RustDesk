@@ -408,13 +408,19 @@ showCmWindow({bool isStartup = false}) async {
       await windowManager.setOpacity(1);
       await windowManager.focus();
       await windowManager.minimize(); //needed
+      await windowOnTop(null);
       if (isWindows) {
+        // Let the posted minimize/restore messages settle before docking;
+        // otherwise a late restore can move the window away from the corner.
+        // Re-assert once more shortly after in case a late message moved it.
+        await Future.delayed(const Duration(milliseconds: 100));
+        await setWindowsCmWindowBounds(kConnectionManagerWindowSizeClosedChat);
+        await Future.delayed(const Duration(milliseconds: 150));
         await setWindowsCmWindowBounds(kConnectionManagerWindowSizeClosedChat);
       } else {
         await windowManager.setSizeAlignment(
             kConnectionManagerWindowSizeClosedChat, Alignment.bottomRight);
       }
-      windowOnTop(null);
     }
   }
 }
