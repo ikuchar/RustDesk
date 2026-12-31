@@ -1218,9 +1218,14 @@ class _RemotePeerTabsGroup extends StatelessWidget {
       final isSet = pi.isSet.value;
       final displaysCount = pi.displaysCount.value;
       final curDisplay = curDisplayRx.value;
-      final peerTitle = (isSet && pi.hostname.trim().isNotEmpty)
-          ? pi.hostname.trim()
-          : tab.label;
+      final remark =
+          bind.mainGetPeerOptionSync(id: tab.key, key: 'alias').trim();
+      final sessionHost = isSet ? pi.hostname.trim() : '';
+      final peerTitle = remark.isNotEmpty
+          ? remark
+          : (sessionHost.isNotEmpty
+              ? sessionHost
+              : getDesktopTabLabel(tab.key, ''));
 
       final qualityTag = isSet ? (isZh ? '流畅' : 'HD') : null;
 

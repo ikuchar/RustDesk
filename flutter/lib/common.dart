@@ -3428,21 +3428,42 @@ Widget buildErrorBanner(BuildContext context,
 }
 
 String getDesktopTabLabel(String peerId, String alias) {
-  String label = alias.isEmpty ? peerId : alias;
+  final remark = alias.trim();
+  if (remark.isNotEmpty) {
+    return remark;
+  }
   try {
     String peer = bind.mainGetPeerSync(id: peerId);
     Map<String, dynamic> config = jsonDecode(peer);
-    if (config['info']['hostname'] is String) {
-      String hostname = config['info']['hostname'];
-      if (hostname.isNotEmpty &&
-          !label.toLowerCase().contains(hostname.toLowerCase())) {
-        label += "@$hostname";
+    final info = config['info'];
+    if (info is Map && info['hostname'] is String) {
+      String hostname = (info['hostname'] as String).trim();
+      if (hostname.isNotEmpty) {
+        return hostname;
       }
     }
   } catch (e) {
     debugPrint("Failed to get hostname:$e");
   }
-  return label;
+  return peerId;
+}
+
+/// Recomputes the cached tab label for [peerId] when it has been registered by
+/// [DesktopTab.tablabelGetter], so open tabs pick up a rename immediately.
+void refreshDesktopTabLabel(String peerId) {
+  if (peerId.isEmpty) return;
+  final key = 'peer_tabLabel_$peerId';
+  if (!Get.isRegistered<RxString>(tag: key)) return;
+  try {
+    final alias = bind.mainGetPeerOptionSync(id: peerId, key: 'alias');
+    final label = getDesktopTabLabel(peerId, alias);
+    final rx = Get.find<RxString>(tag: key);
+    if (rx.value != label) {
+      rx.value = label;
+    }
+  } catch (e) {
+    debugPrint("Failed to refresh tab label:$e");
+  }
 }
 
 sessionRefreshVideo(SessionID sessionId, PeerInfo pi) async {

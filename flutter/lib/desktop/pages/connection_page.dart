@@ -382,10 +382,34 @@ class _ConnectionPageState extends State<ConnectionPage>
     if (!gFFI.userModel.isLogin) {
       return const [];
     }
-    final combined = <Peer>[
-      ...gFFI.abModel.peersModel.peers,
-      ...gFFI.groupModel.peersModel.peers,
-    ];
+    final abPeers = gFFI.abModel.peersModel.peers;
+    final groupPeers = gFFI.groupModel.peersModel.peers;
+    final combined = <Peer>[];
+    final abIndexById = <String, int>{};
+    for (final p in abPeers) {
+      abIndexById[trimID(p.id)] = combined.length;
+      combined.add(p);
+    }
+    for (final g in groupPeers) {
+      final id = trimID(g.id);
+      final idx = id.isEmpty ? null : abIndexById[id];
+      if (idx == null) {
+        combined.add(g);
+        continue;
+      }
+      // Same peer already present from the address book (which carries the
+      // synced remark): keep it and fill in any missing device info.
+      final base = combined[idx];
+      if ((base.hostname.trim().isEmpty && g.hostname.trim().isNotEmpty) ||
+          (base.platform.trim().isEmpty && g.platform.trim().isNotEmpty) ||
+          (base.username.trim().isEmpty && g.username.trim().isNotEmpty)) {
+        final merged = Peer.copy(base);
+        if (merged.hostname.trim().isEmpty) merged.hostname = g.hostname;
+        if (merged.platform.trim().isEmpty) merged.platform = g.platform;
+        if (merged.username.trim().isEmpty) merged.username = g.username;
+        combined[idx] = merged;
+      }
+    }
     final result = _dedupPeersByDevice(combined, excludeLocal: excludeLocal);
     result.sort((a, b) {
       final aLocal = _isLocalDevice(a);

@@ -129,6 +129,10 @@ String peerRemark(Peer peer) {
   if (alias.isNotEmpty) {
     return alias;
   }
+  final accountAlias = gFFI.abModel.personalAliasFor(peer.id);
+  if (accountAlias.isNotEmpty) {
+    return accountAlias;
+  }
   return _peerLocalAlias(peer.id);
 }
 
@@ -173,18 +177,11 @@ void warmPeerWallpaperPreview(BuildContext context, String peerId) {
   } catch (_) {}
 }
 
-Future<void> applyPeerAlias(Peer peer, String alias) async {
+Future<bool> applyPeerAlias(Peer peer, String alias) async {
   final newAlias = alias.trim();
   final normalized = trimID(peer.id);
   if (normalized.isNotEmpty) {
     _localAliasOverrides[normalized] = newAlias;
-  }
-  final inCurrentAb = gFFI.abModel.currentAbPeers
-      .any((p) => trimID(p.id) == normalized || p.id == peer.id);
-  if (gFFI.userModel.isLogin && inCurrentAb) {
-    try {
-      await gFFI.abModel.changeAlias(id: peer.id, alias: newAlias);
-    } catch (_) {}
   }
   void patchList(Iterable<Peer> list) {
     for (final p in list) {
@@ -205,12 +202,28 @@ Future<void> applyPeerAlias(Peer peer, String alias) async {
   peer.alias = newAlias;
   if (normalized.isNotEmpty) {
     await bind.mainSetPeerAlias(id: normalized, alias: newAlias);
+    refreshDesktopTabLabel(normalized);
   }
   if (peer.id != normalized) {
     await bind.mainSetPeerAlias(id: peer.id, alias: newAlias);
+    refreshDesktopTabLabel(peer.id);
   }
   bind.mainLoadRecentPeers();
   bind.mainLoadFavPeers();
+  if (!gFFI.userModel.isLogin) {
+    return true;
+  }
+  final synced = await gFFI.abModel.syncAlias(
+    id: peer.id,
+    alias: newAlias,
+    username: peer.username,
+    hostname: peer.hostname,
+    platform: peer.platform,
+  );
+  if (!synced) {
+    debugPrint('applyPeerAlias: account sync failed for ${peer.id}');
+  }
+  return synced;
 }
 
 class UuDesktopSidebar extends StatefulWidget {
@@ -914,11 +927,19 @@ class _UuDeviceDetailViewState extends State<UuDeviceDetailView> {
     gFFI.dialogManager.show((dialogSetState, close, ctx) {
       Future<void> submit() async {
         final newName = controller.text.trim();
-        await applyPeerAlias(widget.peer, newName);
+        final synced = await applyPeerAlias(widget.peer, newName);
         close();
         if (mounted) setState(() {});
         widget.onPeerChanged();
-        showToast(translate('Successful'));
+        if (synced) {
+          showToast(translate('Successful'));
+        } else {
+          showVantToast(
+            _uuLabel(context, '已保存到本地，账号同步失败',
+                'Saved locally; account sync failed'),
+            icon: Icons.info_outline_rounded,
+          );
+        }
       }
 
       return CustomAlertDialog(
@@ -2423,11 +2444,19 @@ class _UuDeviceListRowState extends State<_UuDeviceListRow> {
     gFFI.dialogManager.show((dialogSetState, close, ctx) {
       Future<void> submit() async {
         final newName = controller.text.trim();
-        await applyPeerAlias(widget.peer, newName);
+        final synced = await applyPeerAlias(widget.peer, newName);
         close();
         if (mounted) setState(() {});
         widget.onPeerChanged();
-        showToast(translate('Successful'));
+        if (synced) {
+          showToast(translate('Successful'));
+        } else {
+          showVantToast(
+            _uuLabel(context, '已保存到本地，账号同步失败',
+                'Saved locally; account sync failed'),
+            icon: Icons.info_outline_rounded,
+          );
+        }
       }
 
       return CustomAlertDialog(

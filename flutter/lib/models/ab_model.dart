@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/common/hbbs/hbbs.dart';
 import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -211,6 +212,7 @@ class AbModel {
         debugPrint("pull current Ab error: $e");
       }
     }
+    _mirrorPersonalAliasesToLocal();
     _callbackPeerUpdate();
     if (listInitialized && current.initialized) {
       _saveCache();
@@ -432,6 +434,92 @@ class AbModel {
     return res;
   }
 
+  /// Syncs a peer remark to the account so it follows the user across
+  /// devices. When the peer is only known from the device list (not yet in a
+  /// writable address book), it is added to the personal address book with
+  /// the alias.
+  Future<bool> syncAlias({
+    required String id,
+    required String alias,
+    String username = '',
+    String hostname = '',
+    String platform = '',
+  }) async {
+    if (!gFFI.userModel.isLogin) return false;
+    if (bind.isDisableAb()) return false;
+    if (gFFI.userModel.networkError.isNotEmpty) return false;
+    final normalized = trimID(id);
+    if (normalized.isEmpty) return false;
+
+    bool matches(Peer p) => p.id == id || trimID(p.id) == normalized;
+
+    try {
+      if (!listInitialized) {
+        await pullAb(force: ForcePullAb.listAndCurrent, quiet: true);
+      }
+      for (var i = 0; i < 10 && _pulling; i++) {
+        await Future.delayed(const Duration(milliseconds: 200));
+      }
+      final cur = current;
+      if (cur.canWrite() && cur.peers.any(matches)) {
+        final ok = await cur.changeAlias(id: id, alias: alias);
+        if (ok) {
+          await pullNonLegacyAfterChange();
+          currentAbPeers.refresh();
+          _saveCache();
+          _refreshTab();
+          _callbackPeerUpdate();
+        }
+        return ok;
+      }
+
+      BaseAb? target = addressbooks[_personalAddressBookName] ??
+          addressbooks[_legacyAddressBookName];
+      if (target == null) {
+        await pullAb(force: ForcePullAb.listAndCurrent, quiet: true);
+        target = addressbooks[_personalAddressBookName] ??
+            addressbooks[_legacyAddressBookName];
+      }
+      if (target == null) return false;
+      if (!target.canWrite()) return false;
+      if (!target.initialized) {
+        await target.pullAb(quiet: true);
+      }
+      final existing = target.peers.firstWhereOrNull(matches);
+      if (existing != null) {
+        final ok = await target.changeAlias(id: existing.id, alias: alias);
+        if (!ok) return false;
+      } else if (alias.trim().isEmpty) {
+        return true;
+      } else {
+        final peer = <String, dynamic>{
+          'id': id,
+          'alias': alias,
+          'tags': <dynamic>[],
+        };
+        if (username.isNotEmpty) peer['username'] = username;
+        if (hostname.isNotEmpty) peer['hostname'] = hostname;
+        if (platform.isNotEmpty) peer['platform'] = platform;
+        final errMsg = await target.addPeers([peer]);
+        if (errMsg != null && errMsg.isNotEmpty) {
+          debugPrint('syncAlias add peer failed: $errMsg');
+          return false;
+        }
+      }
+      await target.pullAb(quiet: true);
+      if (target.name() == _currentName.value) {
+        currentAbPeers.refresh();
+      }
+      _saveCache();
+      _refreshTab();
+      _callbackPeerUpdate();
+      return true;
+    } catch (err) {
+      debugPrint('syncAlias err: $err');
+      return false;
+    }
+  }
+
   Future<bool> changeNote({required String id, required String note}) async {
     bool res = await current.changeNote(id: id, note: note);
     await pullNonLegacyAfterChange();
@@ -651,6 +739,7 @@ class AbModel {
       _deserializeCache(data);
       legacyMode.value = addressbooks.containsKey(_legacyAddressBookName);
       trySetCurrentToLast();
+      _mirrorPersonalAliasesToLocal();
     } catch (e) {
       debugPrint("load ab cache: $e");
     }
@@ -808,6 +897,46 @@ class AbModel {
       }
     });
     return v;
+  }
+
+  /// Returns the remark stored in the personal address book for [id].
+  String personalAliasFor(String id) {
+    final normalized = trimID(id);
+    if (normalized.isEmpty) return '';
+    final personal = addressbooks[_personalAddressBookName];
+    if (personal == null) return '';
+    for (final p in personal.peers) {
+      if (p.id == id || trimID(p.id) == normalized) {
+        return p.alias.trim();
+      }
+    }
+    return '';
+  }
+
+  /// Mirrors non-empty account remarks into the local peer config so the
+  /// device list, window titles and recently-connected lists all agree.
+  void _mirrorPersonalAliasesToLocal() {
+    final books = <BaseAb>[];
+    final personal = addressbooks[_personalAddressBookName] ??
+        addressbooks[_legacyAddressBookName];
+    if (personal != null) books.add(personal);
+    final cur = current;
+    if (cur is! DummyAb && !books.contains(cur)) books.add(cur);
+    for (final book in books) {
+      for (final p in book.peers) {
+        final alias = p.alias.trim();
+        if (alias.isEmpty) continue;
+        final id = trimID(p.id);
+        if (id.isEmpty) continue;
+        try {
+          if (bind.mainGetPeerOptionSync(id: id, key: 'alias').trim() !=
+              alias) {
+            bind.mainSetPeerAlias(id: id, alias: alias);
+            refreshDesktopTabLabel(id);
+          }
+        } catch (_) {}
+      }
+    }
   }
 
   List<Peer> allPeers() {

@@ -7,6 +7,7 @@ import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide TabBarTheme;
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/remote_page.dart';
 import 'package:flutter_hbb/desktop/pages/view_camera_page.dart';
@@ -302,8 +303,15 @@ class DesktopTab extends StatefulWidget {
   }) : super(key: key);
 
   static RxString tablabelGetter(String peerId) {
-    final alias = bind.mainGetPeerOptionSync(id: peerId, key: 'alias');
-    return RxString(getDesktopTabLabel(peerId, alias));
+    PeerStringOption.init(
+      peerId,
+      'tabLabel',
+      () => getDesktopTabLabel(
+        peerId,
+        bind.mainGetPeerOptionSync(id: peerId, key: 'alias'),
+      ),
+    );
+    return PeerStringOption.find(peerId, 'tabLabel');
   }
 
   @override
@@ -349,11 +357,6 @@ class _DesktopTabState extends State<DesktopTab>
       tabType == DesktopTabType.install;
 
   _DesktopTabState() : super();
-
-  static RxString tablabelGetter(String peerId) {
-    final alias = bind.mainGetPeerOptionSync(id: peerId, key: 'alias');
-    return RxString(getDesktopTabLabel(peerId, alias));
-  }
 
   @override
   void initState() {
